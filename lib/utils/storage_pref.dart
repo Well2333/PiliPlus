@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:PiliPlus/common/widgets/gesture/horizontal_drag_gesture_recognizer.dart'
     show deviceTouchSlop;
 import 'package:PiliPlus/common/widgets/pair.dart';
-import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/models/common/bar_hide_type.dart';
 import 'package:PiliPlus/models/common/dynamic/dynamic_badge_mode.dart';
 import 'package:PiliPlus/models/common/dynamic/dynamics_type.dart';
@@ -17,6 +16,8 @@ import 'package:PiliPlus/models/common/rcmd_source.dart';
 import 'package:PiliPlus/models/common/reply/reply_sort_type.dart';
 import 'package:PiliPlus/models/common/sponsor_block/segment_type.dart';
 import 'package:PiliPlus/models/common/sponsor_block/skip_type.dart';
+import 'package:PiliPlus/models/common/sponsor_block/source_config.dart';
+import 'package:PiliPlus/services/sponsor_block/server_catalog.dart';
 import 'package:PiliPlus/models/common/super_chat_type.dart';
 import 'package:PiliPlus/models/common/super_resolution_type.dart';
 import 'package:PiliPlus/models/common/theme/theme_type.dart';
@@ -121,14 +122,24 @@ abstract final class Pref {
     final list = _setting.get(SettingBoxKey.blockSettings) as List?;
     if (list == null || list.length > SegmentType.values.length) {
       return SegmentType.values
-          .map((i) => Pair(first: i, second: SkipType.skipOnce))
+          .map(
+            (i) => Pair(
+              first: i,
+              second: i.fullVideoOnly ? SkipType.showOnly : SkipType.skipOnce,
+            ),
+          )
           .toList();
     }
     return SegmentType.values
         .map(
           (item) => Pair<SegmentType, SkipType>(
             first: item,
-            second: item.index < list.length
+            second: item.fullVideoOnly
+                ? (item.index < list.length &&
+                          list[item.index] == SkipType.disable.index
+                      ? SkipType.disable
+                      : SkipType.showOnly)
+                : item.index < list.length
                 ? .values[list[item.index]]
                 : .skipOnce,
           ),
@@ -138,11 +149,12 @@ abstract final class Pref {
 
   static List<Color> get blockColor {
     final list = _setting.get(SettingBoxKey.blockColor) as List?;
-    if (list == null || list.length != SegmentType.values.length) {
+    if (list == null || list.length > SegmentType.values.length) {
       return SegmentType.values.map((i) => i.color).toList();
     }
     return SegmentType.values.map(
       (item) {
+        if (item.index >= list.length) return item.color;
         final String e = list[item.index];
         final color = e.isNotEmpty ? int.tryParse('FF$e', radix: 16) : null;
         return color != null ? Color(color) : item.color;
@@ -346,10 +358,41 @@ abstract final class Pref {
   static bool get blockToast =>
       _setting.get(SettingBoxKey.blockToast, defaultValue: true);
 
-  static String get blockServer => _setting.get(
-    SettingBoxKey.blockServer,
-    defaultValue: HttpString.sponsorBlockBaseUrl,
+  static List<String> get blockServers => SponsorBlockSourceConfig.read(
+    _setting.get(SettingBoxKey.blockDiscoveredServers),
   );
+
+  static String get blockServer => blockServers.firstOrNull ?? '';
+
+  static String get blockServerCatalogUrl => _setting.get(
+    SettingBoxKey.blockServerCatalogUrl,
+    defaultValue: sponsorBlockCatalogUrl,
+  );
+
+  static Map<String, CatalogServer> get blockServerMetadata {
+    final stored = _setting.get(SettingBoxKey.blockServerMetadata);
+    final result = <String, CatalogServer>{};
+    if (stored is Map) {
+      for (final entry in stored.entries) {
+        try {
+          if (entry.key is String && entry.value is Map) {
+            result[entry.key as String] = CatalogServer.fromJson(
+              entry.value as Map,
+            );
+          }
+        } on Object {
+          /* Ignore malformed imported metadata. */
+        }
+      }
+    }
+    return result;
+  }
+
+  static bool get blockSkipOnSeek =>
+      _setting.get(SettingBoxKey.blockSkipOnSeek, defaultValue: false);
+
+  static int? get blockServerCatalogUpdatedAt =>
+      _setting.get(SettingBoxKey.blockServerCatalogUpdatedAt) as int?;
 
   static bool get blockTrack =>
       _setting.get(SettingBoxKey.blockTrack, defaultValue: !kDebugMode);

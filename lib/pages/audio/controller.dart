@@ -74,6 +74,9 @@ class AudioController extends GetxController
   bool _hasInit = false;
   @override
   Player? player;
+  final _blockSeeks = StreamController<Duration>.broadcast(sync: true);
+  @override
+  Stream<Duration> get blockSeekRequests => _blockSeeks.stream;
   late int cacheAudioQa;
 
   late bool isDragging = false;
@@ -241,6 +244,7 @@ class AudioController extends GetxController
 
   Future<void>? onSeek(Duration duration) {
     _updatePlaybackState(position: duration);
+    if (player != null && !_blockSeeks.isClosed) _blockSeeks.add(duration);
     return player?.seek(duration);
   }
 
@@ -849,6 +853,8 @@ class AudioController extends GetxController
     _subscriptions?.forEach((e) => e.cancel());
     _subscriptions?.clear();
     _subscriptions = null;
+    resetBlock();
+    unawaited(_blockSeeks.close());
     player?.dispose();
     player = null;
     animController.dispose();

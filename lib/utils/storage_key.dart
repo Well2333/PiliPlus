@@ -206,6 +206,11 @@ abstract final class SettingBoxKey {
       blockUserID = 'blockUserID',
       blockToast = 'blockToast',
       blockServer = 'blockServer',
+      blockDiscoveredServers = 'blockDiscoveredServers',
+      blockServerCatalogUpdatedAt = 'blockServerCatalogUpdatedAt',
+      blockServerCatalogUrl = 'blockServerCatalogUrl',
+      blockServerMetadata = 'blockServerMetadata',
+      blockSkipOnSeek = 'blockSkipOnSeek',
       blockTrack = 'blockTrack';
 
   static const String enableShowDanmaku = 'enableShowDanmaku',

@@ -112,9 +112,24 @@ enum SegmentType {
     Color(0xFFe53935),
     [ActionType.mute],
   ),
+  aigc_voiceover('AI 配音', 'AI 配音', '整片包含 AI 生成的配音', Color(0xFF9c27b0), [
+    ActionType.full,
+  ]),
+  aigc_script('AI 文案', 'AI 文案', '整片包含 AI 生成的文案', Color(0xFF9c27b0), [
+    ActionType.full,
+  ]),
+  aigc_video('AI 画面', 'AI 画面', '整片包含 AI 生成的画面', Color(0xFF9c27b0), [
+    ActionType.full,
+  ]),
+  aigc_overall('AI 生成', 'AI 生成', '整片为 AI 生成内容', Color(0xFF9c27b0), [
+    ActionType.full,
+  ]),
   ;
 
-  /// from https://github.com/hanydd/BilibiliSponsorBlock/blob/master/public/_locales/zh_CN/messages.json
+  bool get fullVideoOnly =>
+      toActionType.length == 1 && toActionType.first == ActionType.full;
+
+  /// Categories follow BilibiliSponsorBlock/plugin config.json.example.
   final String title;
   final String shortTitle;
   final String description;

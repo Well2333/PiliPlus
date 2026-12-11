@@ -582,6 +582,8 @@ class VideoDetailController extends GetxController
   @override
   Player? get player => plPlayerController.videoPlayerController;
   @override
+  Stream<Duration> get blockSeekRequests => plPlayerController.seekRequests;
+  @override
   bool get isFullScreen => plPlayerController.isFullScreen.value;
   @override
   bool get autoPlay => _autoPlay.value;
@@ -622,7 +624,7 @@ class VideoDetailController extends GetxController
               padding: const .symmetric(horizontal: 8, vertical: 4),
               fontSize: 14,
               text: item is SegmentModel
-                  ? '跳过: ${item.segmentType.shortTitle}'
+                  ? '${item.actionLabel}: ${item.segmentType.shortTitle}'
                   : '上次看到第${(item as int) + 1}P，点击跳转',
               onTap: (_) {
                 if (item is int) {
@@ -777,7 +779,6 @@ class VideoDetailController extends GetxController
     }
     Duration? seek = defaultST ?? playedTime;
     if (seek == .zero) seek = null;
-    seek ??= getFirstSegment();
     await plPlayerController.setDataSource(
       isFileSource
           ? FileSource(

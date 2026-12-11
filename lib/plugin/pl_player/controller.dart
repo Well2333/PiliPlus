@@ -76,6 +76,8 @@ typedef PlayCallback = Future<void>? Function();
 typedef PlayOwner = ({String tag, Type? type});
 
 class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
+  final _seekRequests = StreamController<Duration>.broadcast(sync: true);
+  Stream<Duration> get seekRequests => _seekRequests.stream;
   final _userIntents = StreamController<PlaybackIntent>.broadcast(sync: true);
   Stream<PlaybackIntent> get userIntents => _userIntents.stream;
   void _emitUserIntent(PlaybackIntent intent) {
@@ -1278,6 +1280,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _heartDuration = position.inSeconds;
     danmakuController?.clear();
     try {
+      if (!_seekRequests.isClosed) _seekRequests.add(position);
       await player.seek(position);
       if (!current()) return;
       _updateIOSPip(position);
@@ -1500,6 +1503,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (!isLive && isCompleted) {
       _emitUserIntent(const PlaybackIntent(PlaybackIntentKind.seek, 0));
       _emitUserIntent(const PlaybackIntent(PlaybackIntentKind.play));
+      if (!_seekRequests.isClosed) _seekRequests.add(Duration.zero);
       await videoPlayerController!.seek(Duration.zero);
       await videoPlayerController!.play();
     } else if (videoPlayerController!.state.playing) {
@@ -1785,6 +1789,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _processing = false;
     _playerCount = 0;
     unawaited(_userIntents.close());
+    unawaited(_seekRequests.close());
     if (removeSafeArea) {
       showSystemBar();
     }

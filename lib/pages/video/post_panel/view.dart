@@ -353,25 +353,42 @@ class _PostPanelState extends State<PostPanel>
     );
   }
 
+  bool _posting = false;
+
   Future<void> _onPost() async {
     Get.back();
-    final res = await SponsorBlock.postSkipSegments(
-      bvid: videoDetailController.bvid,
-      cid: videoDetailController.cid.value,
-      videoDuration: videoDuration,
-      segments: list,
-    );
-
-    if (res case Success(:final response)) {
-      Get.back();
-      SmartDialog.showToast('提交成功');
-      list.clear();
-      videoDetailController.handleSBData(response);
-      if (videoDetailController.blockListener == null) {
-        videoDetailController.initSkip();
+    if (_posting) return;
+    _posting = true;
+    try {
+      final res = await SponsorBlock.postSkipSegments(
+        bvid: videoDetailController.bvid,
+        cid: videoDetailController.cid.value,
+        videoDuration: videoDuration,
+        segments: list,
+      );
+      if (!mounted) return;
+      if (res case Success(:final response)) {
+        if (!response.complete) {
+          SmartDialog.showToast(
+            '已提交 ${response.succeeded}/${response.writableCount} 个可写来源，以下来源失败，可保留内容重试：\n${response.failures}',
+            displayTime: const Duration(seconds: 8),
+          );
+          return;
+        }
+        Get.back();
+        SmartDialog.showToast(
+          '已提交全部 ${response.writableCount} 个可写来源${response.readOnlyCount == 0 ? '' : '，${response.readOnlyCount} 个只读来源已跳过'}',
+        );
+        list.clear();
+        videoDetailController.handleSBData(response.segments);
+        if (videoDetailController.blockListener == null) {
+          videoDetailController.initSkip();
+        }
+      } else {
+        SmartDialog.showToast('提交失败: $res');
       }
-    } else {
-      SmartDialog.showToast('提交失败: $res');
+    } finally {
+      _posting = false;
     }
   }
 
@@ -412,7 +429,7 @@ class _PostPanelState extends State<PostPanel>
                       value: () => item.category,
                       onSelected: (e) {
                         bool flag = false;
-                        if (item.category == SegmentType.exclusive_access ||
+                        if (item.category.fullVideoOnly ||
                             item.category == SegmentType.poi_highlight) {
                           flag = true;
                         }
@@ -430,7 +447,7 @@ class _PostPanelState extends State<PostPanel>
                               value: item.segment.first,
                             );
                             break;
-                          case SegmentType.exclusive_access:
+                          case final category when category.fullVideoOnly:
                             PostPanel.updateSegment(
                               isFirst: true,
                               item: item,

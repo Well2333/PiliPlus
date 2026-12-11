@@ -1,4 +1,5 @@
 import 'package:PiliPlus/models/common/sponsor_block/segment_type.dart';
+import 'package:PiliPlus/models/common/sponsor_block/source_config.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 
@@ -10,6 +11,7 @@ class SegmentItemModel {
   String uuid;
   num? videoDuration;
   int? votes;
+  List<SegmentSourceRef> sources;
 
   SegmentItemModel({
     this.cid,
@@ -19,22 +21,33 @@ class SegmentItemModel {
     required this.uuid,
     this.videoDuration,
     this.votes,
+    this.sources = const [],
   });
 
   factory SegmentItemModel.fromJson(Map<String, dynamic> json) =>
       SegmentItemModel(
-        cid: json["cid"],
+        cid: json["cid"]?.toString(),
         category: json["category"],
         actionType: json["actionType"],
-        segment: (json["segment"] as List)
-            .map((e) => ((e as num) * 1000).round())
-            .toList(),
+        segment: _readRange(json["segment"]),
         uuid: json["UUID"],
         videoDuration: json["videoDuration"] == null
             ? null
             : (json["videoDuration"] as num) * 1000,
         votes: json["votes"],
       );
+
+  static List<int> _readRange(Object? value) {
+    if (value is! List ||
+        value.isEmpty ||
+        value.length > 2 ||
+        value.any((item) => item is! num || !item.isFinite)) {
+      throw const FormatException('片段时间格式错误');
+    }
+    final range = value.map((item) => ((item as num) * 1000).round()).toList();
+    if (range.length == 1) range.add(range.first);
+    return range;
+  }
 
   factory SegmentItemModel.fromPgcJson(
     Map<String, dynamic> json,
@@ -61,17 +74,20 @@ class SegmentItemModel {
     'UUID': uuid,
     'videoDuration': ?videoDuration,
     'votes': ?votes,
+    if (sources.isNotEmpty)
+      'sources': sources.map((item) => item.toJson()).toList(),
   };
 
   factory SegmentItemModel.fromNormalizedJson(Map<String, dynamic> json) =>
       SegmentItemModel(
-        cid: json["cid"],
+        cid: json["cid"]?.toString(),
         category: json["category"],
         actionType: json["actionType"],
         segment: (json["segment"] as List).fromCast<int>(),
         uuid: json["UUID"],
         videoDuration: json["videoDuration"],
         votes: json["votes"],
+        sources: SegmentSourceRef.fromJson(json['sources']),
       );
 
   static List<SegmentItemModel>? fromCache(dynamic segments) {

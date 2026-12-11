@@ -48,6 +48,7 @@
 - [x] 编辑动态
 - [x] DLNA 投屏
 - [x] [一起看](docs/guidelines/videotogether.md)（默认 VideoTogether，可切换[同频 PiliSync](docs/guidelines/pilisync.md)自建服务）
+- [x] [空降助手](docs/guidelines/sponsor-block.md)（新版插件协议、启动发现节点、并发拉取与点赞优先选源、静音与回看保护）
 - [x] 离线缓存/播放
 - [x] 移动端支持点击弹幕悬停，点赞、复制、举报 by [@My-Responsitories](https://github.com/My-Responsitories)
 - [x] 播放音频
