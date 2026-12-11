@@ -683,6 +683,8 @@ class _UgcIntroPanelState extends State<UgcIntroPanel> {
                             Duration(
                               seconds: DurationUtils.parseDuration(matchStr),
                             ),
+                            isSeek: false,
+                            userInitiated: true,
                           );
                         } catch (_) {}
                       },

@@ -12,6 +12,7 @@ import 'package:PiliPlus/models/common/theme/theme_color_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/router/app_pages.dart';
 import 'package:PiliPlus/services/account_service.dart';
+import 'package:PiliPlus/pages/video_together/sync_overlay.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/services/logger.dart';
 import 'package:PiliPlus/services/service_locator.dart';
@@ -19,6 +20,7 @@ import 'package:PiliPlus/utils/cache_manager.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/desktop/calc_window_position.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
+import 'package:PiliPlus/utils/desktop_profile.dart';
 import 'package:PiliPlus/utils/extension/core_palettes_ext.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/font_utils.dart';
@@ -84,15 +86,28 @@ Future<void> _initDownPath() async {
 }
 
 Future<void> _initTmpPath() async {
-  tmpDirPath = (await getTemporaryDirectory()).path;
+  final profile = DesktopProfile.root;
+  tmpDirPath = profile == null
+      ? (await getTemporaryDirectory()).path
+      : (await Directory(path.join(profile, 'cache')).create(recursive: true))
+            .path;
 }
 
 Future<void> _initAppPath() async {
-  appSupportDirPath = (await getApplicationSupportDirectory()).path;
+  appSupportDirPath =
+      DesktopProfile.root ?? (await getApplicationSupportDirectory()).path;
 }
 
 void main() async {
-  ScaledWidgetsFlutterBinding.ensureInitialized();
+  await startApplication();
+}
+
+/// Starts the complete application with the caller's binding in native tests.
+Future<void> startApplication({
+  bool initializeBinding = true,
+  bool enableErrorReporting = true,
+}) async {
+  if (initializeBinding) ScaledWidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
   await _initAppPath();
   try {
@@ -102,7 +117,9 @@ void main() async {
     if (kDebugMode) debugPrint('GStorage init error: $e');
     DeviceUtils.exitApp();
   }
-  ScaledWidgetsFlutterBinding.instance.scaleFactor = Pref.uiScale;
+  if (initializeBinding) {
+    ScaledWidgetsFlutterBinding.instance.scaleFactor = Pref.uiScale;
+  }
   await Future.wait([
     _initDownPath(),
     _initTmpPath(),
@@ -173,7 +190,7 @@ void main() async {
     await MyApp.initPlatformState();
   }
 
-  if (Pref.enableLog) {
+  if (enableErrorReporting && Pref.enableLog) {
     // 异常捕获 logo记录
     final customParameters = {
       'Build Time': DateFormatUtils.format(
@@ -352,10 +369,10 @@ class MyApp extends StatelessWidget {
     if (PlatformUtils.isDesktop) {
       return BackDetector(
         onBack: _onBack,
-        child: child,
+        child: TogetherSyncOverlay(child: child),
       );
     }
-    return child;
+    return TogetherSyncOverlay(child: child);
   }
 
   /// from [DynamicColorBuilderState.initPlatformState]

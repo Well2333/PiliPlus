@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:PiliPlus/services/video_together/models.dart';
 import 'package:PiliPlus/services/video_together/protocol.dart';
+import 'package:PiliPlus/services/video_together/transport.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 typedef VideoTogetherRoomCallback = void Function(
@@ -16,7 +17,7 @@ typedef VideoTogetherTextCallback = void Function(
 );
 typedef VideoTogetherChannelFactory = WebSocketChannel Function(Uri uri);
 
-final class VideoTogetherClient {
+final class VideoTogetherClient implements TogetherTransport {
   VideoTogetherClient({
     required this.server,
     required this.onRoom,
@@ -56,13 +57,18 @@ final class VideoTogetherClient {
   double? _updateSentAt;
   final _messageSilence = Stopwatch();
 
+  @override
   bool get isConnected => _connected;
+  @override
   bool get isConnecting => _connecting;
   double get lastMessageAt => _lastMessageAt;
+  @override
   Duration get messageSilence => _messageSilence.elapsed;
+  @override
   double get serverNow => _localNow + _clockOffset;
   double get _localNow => _now();
 
+  @override
   Future<void> connect() async {
     if (_connected || _connecting) return;
     final generation = ++_connectionGeneration;
@@ -130,6 +136,7 @@ final class VideoTogetherClient {
     }
   }
 
+  @override
   Future<void> disconnect() async {
     _manualDisconnect = true;
     _connectionGeneration += 1;
@@ -150,6 +157,7 @@ final class VideoTogetherClient {
     if (channel != null) await _closeChannel(channel);
   }
 
+  @override
   Future<VideoTogetherRoom> joinRoom({
     required String roomName,
     required String password,
@@ -182,6 +190,7 @@ final class VideoTogetherClient {
     );
   }
 
+  @override
   Future<VideoTogetherRoom>? updateRoom({
     required String tempUser,
     required String password,
@@ -241,6 +250,7 @@ final class VideoTogetherClient {
     );
   }
 
+  @override
   void updateMember({
     required String roomName,
     required String password,
@@ -260,6 +270,7 @@ final class VideoTogetherClient {
     );
   }
 
+  @override
   void sendTextMessage({required String sender, required String text}) {
     _send(VideoTogetherProtocol.textMessageRequest(sender: sender, text: text));
   }

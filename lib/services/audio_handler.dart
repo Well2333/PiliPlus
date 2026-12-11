@@ -97,14 +97,14 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> play() {
     return onPlay?.call() ??
-        PlPlayerController.playIfExists() ??
+        PlPlayerController.playIfExists(userInitiated: true) ??
         Future.syncValue(null);
   }
 
   @override
   Future<void> pause() {
     return onPause?.call() ??
-        PlPlayerController.pauseIfExists() ??
+        PlPlayerController.pauseIfExists(userInitiated: true) ??
         Future.syncValue(null);
   }
 
@@ -141,7 +141,11 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> seek(Duration position) {
     return onSeek?.call(position) ??
-        PlPlayerController.seekToIfExists(position) ??
+        PlPlayerController.seekToIfExists(
+          position,
+          isSeek: false,
+          userInitiated: true,
+        ) ??
         Future.syncValue(null);
   }
 

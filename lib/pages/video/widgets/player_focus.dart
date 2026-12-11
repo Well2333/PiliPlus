@@ -77,7 +77,7 @@ class PlayerFocus extends StatelessWidget {
         ? speedList.where((e) => e > speed).minOrNull
         : speedList.where((e) => e < speed).maxOrNull;
     if (newSpeed != null) {
-      plPlayerController.setPlaybackSpeed(newSpeed);
+      plPlayerController.setPlaybackSpeed(newSpeed, userInitiated: true);
     }
     SmartDialog.showToast('${newSpeed ?? speed}x播放');
   }
@@ -268,7 +268,7 @@ class PlayerFocus extends StatelessWidget {
           if (HardwareKeyboard.instance.isShiftPressed && hasPlayer) {
             final speed = isDigit1 ? 1.0 : 2.0;
             if (speed != plPlayerController.playbackSpeed) {
-              plPlayerController.setPlaybackSpeed(speed);
+              plPlayerController.setPlaybackSpeed(speed, userInitiated: true);
             }
             SmartDialog.showToast('${speed}x播放');
           }

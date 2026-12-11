@@ -134,7 +134,9 @@ class _SettingPageState extends State<SettingPage> {
                   Expanded(
                     flex: 6,
                     child: switch (_type) {
-                      .videoTogetherSetting => const VideoTogetherSettingsPage(showAppBar: false),
+                      .videoTogetherSetting => const VideoTogetherSettingsPage(
+                        showAppBar: false,
+                      ),
                       .webdavSetting => const WebDavSettingPage(
                         showAppBar: false,
                       ),

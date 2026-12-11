@@ -107,6 +107,8 @@ class AiConclusionPanel extends CommonSlidePage {
                                                   Duration(
                                                     seconds: item.timestamp!,
                                                   ),
+                                                  isSeek: false,
+                                                  userInitiated: true,
                                                 );
                                               } catch (_) {}
                                             })

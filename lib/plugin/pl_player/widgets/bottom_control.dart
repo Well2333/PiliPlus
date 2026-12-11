@@ -47,7 +47,11 @@ class BottomControl extends StatelessWidget {
       ..hoverDx = null
       ..position.value = milliseconds ~/ 1000
       ..onSeekEnd()
-      ..seekTo(Duration(milliseconds: milliseconds));
+      ..seekTo(
+        Duration(milliseconds: milliseconds),
+        isSeek: false,
+        userInitiated: true,
+      );
   }
 
   void _onHover(double dx, int seconds) {
@@ -134,7 +138,11 @@ class BottomControl extends StatelessWidget {
                         child: ViewPointSegmentProgressBar(
                           segments: videoDetailController.viewPointList,
                           onSeek: PlatformUtils.isDesktop
-                              ? controller.seekTo
+                              ? (position) => controller.seekTo(
+                                  position,
+                                  isSeek: false,
+                                  userInitiated: true,
+                                )
                               : null,
                         ),
                       ),

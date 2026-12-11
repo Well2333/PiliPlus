@@ -390,10 +390,17 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   }
 
   @override
+  void didPop() {
+    VideoTogetherSession.instance.dismissCurrentVideo();
+    super.didPop();
+  }
+
+  @override
   // 离开当前页面时
   void didPushNext() {
     super.didPushNext();
     isShowing = false;
+    VideoTogetherSession.instance.setVideoVisible(false);
 
     removeObserverMobile(this);
 
@@ -430,6 +437,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     }
 
     isShowing = true;
+    VideoTogetherSession.instance.setVideoVisible(true);
 
     addObserverMobile(this);
 
@@ -466,14 +474,15 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       ..addPositionListener(positionListener);
     final videoTogetherSession = VideoTogetherSession.instance;
     final inVideoTogetherRoom = videoTogetherSession.inRoom;
+    final followRoomTransport = inVideoTogetherRoom;
     final roomWantsPlayback =
-        inVideoTogetherRoom && videoTogetherSession.room.value?.paused == false;
+        followRoomTransport && videoTogetherSession.room.value?.paused == false;
     if (inVideoTogetherRoom) {
       videoTogetherSession.suppressLocalChanges(const Duration(seconds: 5));
     }
     if (videoDetailController.autoPlay) {
       videoDetailController.playerInit(
-        autoplay: inVideoTogetherRoom
+        autoplay: followRoomTransport
             ? roomWantsPlayback
             : videoDetailController.playerStatus?.isPlaying ?? false,
       );
@@ -481,7 +490,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         !videoDetailController.isQuerying &&
         videoDetailController.videoUrl != null) {
       videoDetailController.playerInit(
-        autoplay: inVideoTogetherRoom ? roomWantsPlayback : null,
+        autoplay: followRoomTransport ? roomWantsPlayback : null,
       );
     }
   }

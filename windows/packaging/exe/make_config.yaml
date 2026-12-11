@@ -13,4 +13,4 @@ setup_icon_file: windows\runner\resources\app_icon.ico
 locales:
   - en
   - zh
-privileges_required: admin
+privileges_required: lowest

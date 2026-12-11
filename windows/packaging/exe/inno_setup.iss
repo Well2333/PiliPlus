@@ -15,21 +15,11 @@ SolidCompression=yes
 SetupIconFile={{SETUP_ICON_FILE}}
 WizardStyle=modern
 PrivilegesRequired={{PRIVILEGES_REQUIRED}}
-ArchitecturesAllowed=x64
-ArchitecturesInstallIn64BitMode=x64
-
-[Code]
-procedure KillOldProcess;
-var ResultCode: Integer;
-begin
-  Exec('taskkill', '/F /IM {{EXECUTABLE_NAME}}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-end;
-
-function InitializeSetup(): Boolean;
-begin
-  KillOldProcess;
-  Result := True;
-end;
+ArchitecturesAllowed=x64os
+ArchitecturesInstallIn64BitMode=x64os
+CloseApplications=yes
+CloseApplicationsFilter={{EXECUTABLE_NAME}}
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

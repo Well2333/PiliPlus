@@ -26,6 +26,12 @@
 
 <br/>
 
+## Development
+
+See the [development guide (Chinese)](docs/development.md) for SDK requirements, dependency setup, patch prerequisites, running, testing, and building.
+
+Watch together defaults to VideoTogether. Optional [PiliSync v3 (Chinese guide)](docs/guidelines/pilisync.md) uses a lightweight Go server with in-memory state, acknowledged updates and reconnect recovery. All room members have equal permissions; clients apply mandatory playback synchronization using measured member timelines, graded catch-up and explicit control alignment. The two modes use separate server settings and rooms.
+
 ## Download
 
 Download a build from [Releases](https://github.com/bggRGjQaUbCoE/PiliPlus/releases), or clone the repository and build it locally.

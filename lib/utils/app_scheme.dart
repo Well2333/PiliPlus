@@ -951,6 +951,7 @@ abstract final class PiliScheme {
           progress: progress,
           off: off,
           dimension: res!.dimension,
+          part: parseIntOrNull(part) ?? 1,
           // title: res.title,
           rootRpId: rootRpId,
           secondRpId: secondRpId,

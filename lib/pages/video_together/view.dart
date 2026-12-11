@@ -53,7 +53,7 @@ class _VideoTogetherPageState extends State<VideoTogetherPage> {
         title: const Text('一起看'),
         actions: [
           IconButton(
-            tooltip: 'VideoTogether 设置',
+            tooltip: '一起看设置',
             onPressed: () => Get.to(() => const VideoTogetherSettingsPage()),
             icon: const Icon(Icons.settings_outlined),
           ),
@@ -71,20 +71,27 @@ class _VideoTogetherPageState extends State<VideoTogetherPage> {
   }
 
   Widget _buildJoinForm() {
+    _session.preferenceRevision.value;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text(
-          '兼容 VideoTogether 房间',
-          style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+        Text(
+          VideoTogetherPreferences.mode == TogetherMode.videoTogether
+              ? 'VideoTogether 房间'
+              : '同频（PiliSync）房间',
+          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 8),
-        Text('服务器：${VideoTogetherPreferences.server}'),
+        Text(
+          '服务器：${VideoTogetherPreferences.server.isEmpty ? '请先在设置中填写' : VideoTogetherPreferences.server}',
+        ),
         const SizedBox(height: 20),
         TextField(
           controller: _roomController,
           autofocus: true,
-          maxLength: 128,
+          maxLength: VideoTogetherPreferences.mode == TogetherMode.piliSync
+              ? 64
+              : 128,
           decoration: const InputDecoration(
             labelText: '房间名',
             border: OutlineInputBorder(),
@@ -134,13 +141,18 @@ class _VideoTogetherPageState extends State<VideoTogetherPage> {
           const Center(child: CircularProgressIndicator()),
         ],
         const SizedBox(height: 24),
-        const Text(
-          '创建房间后可再打开任意 B 站视频；加入者会按设置处理房间当前的投稿或番剧。'
-          '默认弹出确认框，并在 5 秒倒计时结束后进入视频。'
-          '加入房间后可在房间页面选择是否允许双向同步控制。'
-          '与官方浏览器插件或不支持控制权交接的客户端同房时应关闭该功能。'
-          '当前不支持 VideoTogether 的语音和 EasyShare 媒体中继。',
-        ),
+        if (VideoTogetherPreferences.mode == TogetherMode.piliSync)
+          const Text(
+            '同频房间内成员权限相同，创建者没有额外权限。同步固定开启，播放操作可双向同步。不同模式的房间不能互相加入。',
+          )
+        else
+          const Text(
+            '创建房间后可再打开任意 B 站视频；加入者会按设置处理房间当前的投稿或番剧。'
+            '默认弹出确认框，并在 5 秒倒计时结束后进入视频。'
+            '加入房间后同步固定开启，可通过明确的播放操作进行双向控制。'
+            '与官方浏览器插件或旧客户端同房时，双向操作受对方控制权交接能力限制。'
+            '当前不支持 VideoTogether 的语音和 EasyShare 媒体中继。',
+          ),
       ],
     );
   }
@@ -169,7 +181,13 @@ class _VideoTogetherPageState extends State<VideoTogetherPage> {
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                     ),
-                    Chip(label: Text('$roleText · $controlText')),
+                    Chip(
+                      label: Text(
+                        _session.isPiliSync
+                            ? '同频 · 房间成员'
+                            : '$roleText · $controlText',
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -184,25 +202,8 @@ class _VideoTogetherPageState extends State<VideoTogetherPage> {
           ),
         ),
         const SizedBox(height: 8),
-        Card(
-          child: SwitchListTile(
-            title: const Text('允许双向同步控制'),
-            subtitle: const Text(
-              '仅当房间内所有客户端都支持“最后操作者接管”时开启。\n'
-              '与官方 VideoTogether 浏览器插件、旧版或其他客户端同房，'
-              '或出现“其他房主正在同步”及反复抢控时请关闭。\n'
-              '关闭后普通加入者只能跟随；创建者或曾经持有控制权的客户端仍可重新接管。',
-            ),
-            value: VideoTogetherPreferences.bidirectionalSync,
-            onChanged: (value) async {
-              try {
-                await _session.setBidirectionalSync(value);
-              } catch (error) {
-                SmartDialog.showToast('保存双向同步设置失败：$error');
-              }
-            },
-          ),
-        ),
+        if (_session.isPiliSync && _session.pendingOperations.value > 0)
+          const Padding(padding: EdgeInsets.all(8), child: Text('操作正在同步…')),
         if (_session.errorMessage.value case final error?) ...[
           const SizedBox(height: 8),
           _ErrorCard(message: error),
@@ -281,7 +282,7 @@ class _VideoTogetherPageState extends State<VideoTogetherPage> {
     final roomName = _roomController.text.trim();
     if (roomName.isNotEmpty) {
       await GStorage.setting.put(
-        VideoTogetherPreferences.lastRoomNameKey,
+        VideoTogetherPreferences.selectedLastRoomNameKey,
         roomName,
       );
     }

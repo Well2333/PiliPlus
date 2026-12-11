@@ -1,6 +1,17 @@
+import 'dart:async';
+
+import 'package:PiliPlus/plugin/pl_player/models/playback_intent.dart';
+import 'package:PiliPlus/services/pilisync/clock.dart';
 import 'package:PiliPlus/services/video_together/models.dart';
 
 typedef VideoTogetherPreparePlayback = Future<void>? Function();
+
+abstract interface class TogetherIntentPlayback {
+  Stream<PlaybackIntent> get userIntents;
+  bool get wantsAutoPlay;
+  double get effectivePlaybackRate;
+  Future<void> setEffectivePlaybackRate(double rate);
+}
 
 abstract interface class VideoTogetherPlayback {
   bool get isReady;
@@ -46,6 +57,7 @@ final class VideoTogetherRemotePlaybackReconciler {
 
 final class VideoTogetherRemotePlaybackSynchronizer {
   final _reconciler = VideoTogetherRemotePlaybackReconciler();
+  double _lastHardSeekAt = double.negativeInfinity;
 
   Future<bool> apply({
     required VideoTogetherPlayback playback,
@@ -57,6 +69,10 @@ final class VideoTogetherRemotePlaybackSynchronizer {
     bool restartPlayback = false,
     bool Function()? isCurrent,
     void Function()? onRemoteCommand,
+    void Function(String)? onFeedback,
+    bool smoothSync = false,
+    bool forceSeek = false,
+    double uncertaintySeconds = 0,
   }) async {
     bool current() => isCurrent?.call() ?? true;
 
@@ -76,16 +92,19 @@ final class VideoTogetherRemotePlaybackSynchronizer {
       final wasReady = playback.isReady;
       if (!playback.isReady) {
         if (room.paused) return false;
+        onFeedback?.call('同步：正在准备视频');
         if (!await applyCommand(playback.prepare)) return false;
         if (!playback.isReady) return false;
       }
       if (restartPlayback && wasReady && !room.paused) {
+        onFeedback?.call('同步：正在恢复播放');
         if (!await applyCommand(playback.recover)) return false;
         _reconciler.reset();
       }
 
       if (syncPlaybackRate &&
           (playback.playbackRate - room.playbackRate).abs() > 0.01) {
+        onFeedback?.call('同步：调整播放倍速');
         if (!await applyCommand(
           () => playback.setPlaybackRate(room.playbackRate),
         )) {
@@ -109,8 +128,10 @@ final class VideoTogetherRemotePlaybackSynchronizer {
         case VideoTogetherPlaybackCommand.none:
           break;
         case VideoTogetherPlaybackCommand.play:
+          onFeedback?.call('同步：跟随播放');
           if (!await applyCommand(playback.play)) return false;
         case VideoTogetherPlaybackCommand.pause:
+          onFeedback?.call('同步：跟随暂停');
           if (!await applyCommand(playback.pause)) return false;
       }
 
@@ -122,7 +143,46 @@ final class VideoTogetherRemotePlaybackSynchronizer {
         roomPaused: shouldPause,
         playingThreshold: playingThreshold,
       );
+      if (smoothSync && playback is TogetherIntentPlayback) {
+        final smooth = playback as TogetherIntentPlayback;
+        if (playback.isBuffering && !forceSeek) {
+          if ((smooth.effectivePlaybackRate - room.playbackRate).abs() >
+              0.002) {
+            if (!await applyCommand(
+              () => smooth.setEffectivePlaybackRate(room.playbackRate),
+            )) {
+              return false;
+            }
+          }
+          return current();
+        }
+        final error = target - playback.positionSeconds;
+        final correction = PiliSyncDriftPolicy.correction(
+          error: error,
+          baseRate: room.playbackRate,
+          uncertaintySeconds: uncertaintySeconds,
+          forceSeek: forceSeek,
+        );
+        final canSeek = forceSeek || getServerNow() - _lastHardSeekAt >= 3;
+        if ((shouldPause && error.abs() >= threshold) ||
+            (correction.seek && canSeek)) {
+          if (!await applyCommand(() => playback.seek(target))) return false;
+          _lastHardSeekAt = getServerNow();
+        }
+        final rate = shouldPause || playback.isBuffering || correction.seek
+            ? room.playbackRate
+            : correction.rate;
+        if ((smooth.effectivePlaybackRate - rate).abs() > 0.002) {
+          if (!await applyCommand(
+            () => smooth.setEffectivePlaybackRate(rate),
+          )) {
+            return false;
+          }
+        }
+        return current();
+      }
       if ((playback.positionSeconds - target).abs() >= threshold) {
+        onFeedback?.call('同步：对齐播放进度');
         if (!await applyCommand(() => playback.seek(target))) {
           return false;
         }
@@ -134,7 +194,10 @@ final class VideoTogetherRemotePlaybackSynchronizer {
     }
   }
 
-  void reset() => _reconciler.reset();
+  void reset() {
+    _reconciler.reset();
+    _lastHardSeekAt = double.negativeInfinity;
+  }
 }
 
 abstract final class VideoTogetherSyncPolicy {

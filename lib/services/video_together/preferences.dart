@@ -1,8 +1,23 @@
 import 'package:PiliPlus/services/video_together/navigation.dart';
+import 'package:PiliPlus/services/video_together/mode.dart';
 import 'package:PiliPlus/services/video_together/protocol.dart';
 import 'package:PiliPlus/utils/storage.dart';
 
+export 'package:PiliPlus/services/video_together/mode.dart';
+
 abstract final class VideoTogetherPreferences {
+  static const modeKey = 'togetherSyncMode';
+  static const piliSyncServerKey = 'piliSyncServer';
+  static const piliSyncLastRoomNameKey = 'piliSyncLastRoomName';
+  static const piliPublishKey = 'piliSyncPublishLocal';
+  static const piliTransportKey = 'piliSyncFollowTransport';
+  static const piliPositionKey = 'piliSyncFollowPosition';
+  static const piliRateKey = 'piliSyncFollowRate';
+  static const piliWaitKey = 'piliSyncWaitForOthers';
+  static const piliWaitSecondsKey = 'piliSyncWaitSeconds';
+  static const piliThresholdKey = 'piliSyncSeekThreshold';
+  static TogetherMode resolveMode(Object? value) => resolveTogetherMode(value);
+  static TogetherMode get mode => resolveMode(GStorage.setting.get(modeKey));
   static const serverKey = 'videoTogetherServer';
   static const nicknameKey = 'videoTogetherNickname';
   static const navigationModeKey = 'videoTogetherNavigationMode';
@@ -21,19 +36,22 @@ abstract final class VideoTogetherPreferences {
   static const defaultHidePlayerEntryWhenNotInRoom = true;
   static const defaultNavigationMode = VideoTogetherNavigationMode.countdown;
 
-  static String get server => GStorage.setting.get(
+  static String get videoTogetherServer => GStorage.setting.get(
     serverKey,
     defaultValue: VideoTogetherProtocol.defaultServer,
   );
+  static String get piliSyncServer =>
+      GStorage.setting.get(piliSyncServerKey, defaultValue: '');
+  static String get server =>
+      mode == TogetherMode.piliSync ? piliSyncServer : videoTogetherServer;
+  static String get selectedLastRoomNameKey =>
+      mode == TogetherMode.piliSync ? piliSyncLastRoomNameKey : lastRoomNameKey;
 
   static String get nickname =>
       GStorage.setting.get(nicknameKey, defaultValue: 'PiliPlus 用户');
 
   static VideoTogetherNavigationMode get navigationMode =>
-      resolveNavigationMode(
-        storedMode: GStorage.setting.get(navigationModeKey),
-        legacyAutoOpen: GStorage.setting.get(autoOpenVideoKey),
-      );
+      defaultNavigationMode;
 
   static VideoTogetherNavigationMode resolveNavigationMode({
     Object? storedMode,
@@ -58,28 +76,22 @@ abstract final class VideoTogetherPreferences {
     return defaultNavigationMode;
   }
 
-  static bool get syncPlaybackRate =>
-      GStorage.setting.get(syncPlaybackRateKey, defaultValue: true);
+  static bool get syncPlaybackRate => true;
 
-  static bool get bidirectionalSync =>
-      GStorage.setting.get(bidirectionalSyncKey, defaultValue: true);
+  static bool get bidirectionalSync => true;
 
   static Future<void> setBidirectionalSync(bool value) =>
       GStorage.setting.put(bidirectionalSyncKey, value);
 
-  static bool get waitForLoading =>
-      GStorage.setting.get(waitForLoadingKey, defaultValue: true);
+  static bool get waitForLoading => false;
 
   static bool get passwordProtected =>
       GStorage.setting.get(passwordProtectedKey, defaultValue: true);
 
-  static double get syncThreshold => (GStorage.setting.get(
-    syncThresholdKey,
-    defaultValue: defaultSyncThreshold,
-  ) as num).toDouble().clamp(0.1, 5.0).toDouble();
+  static double get syncThreshold => 0.5;
 
   static String get lastRoomName =>
-      GStorage.setting.get(lastRoomNameKey, defaultValue: '');
+      GStorage.setting.get(selectedLastRoomNameKey, defaultValue: '');
 
   static bool get hidePlayerEntryWhenNotInRoom => GStorage.setting.get(
     hidePlayerEntryWhenNotInRoomKey,

@@ -1,6 +1,6 @@
 import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
+import 'package:PiliPlus/services/pilisync/client.dart';
 import 'package:PiliPlus/pages/setting/widgets/select_dialog.dart';
-import 'package:PiliPlus/services/video_together/navigation.dart';
 import 'package:PiliPlus/services/video_together/preferences.dart';
 import 'package:PiliPlus/services/video_together/protocol.dart';
 import 'package:PiliPlus/services/video_together/session.dart';
@@ -22,30 +22,29 @@ class VideoTogetherSettingsPage extends StatefulWidget {
 
 class _VideoTogetherSettingsPageState extends State<VideoTogetherSettingsPage> {
   late final TextEditingController _serverController;
+  late TogetherMode _mode;
+  late final Map<TogetherMode, String> _servers;
   late final TextEditingController _nicknameController;
-  late VideoTogetherNavigationMode _navigationMode;
-  late bool _syncPlaybackRate;
-  late bool _waitForLoading;
   late bool _passwordProtected;
   late bool _hidePlayerEntryWhenNotInRoom;
-  late double _syncThreshold;
 
   @override
   void initState() {
     super.initState();
+    _mode = VideoTogetherPreferences.mode;
+    _servers = {
+      TogetherMode.videoTogether: VideoTogetherPreferences.videoTogetherServer,
+      TogetherMode.piliSync: VideoTogetherPreferences.piliSyncServer,
+    };
     _serverController = TextEditingController(
       text: VideoTogetherPreferences.server,
     );
     _nicknameController = TextEditingController(
       text: VideoTogetherPreferences.nickname,
     );
-    _navigationMode = VideoTogetherPreferences.navigationMode;
-    _syncPlaybackRate = VideoTogetherPreferences.syncPlaybackRate;
-    _waitForLoading = VideoTogetherPreferences.waitForLoading;
     _passwordProtected = VideoTogetherPreferences.passwordProtected;
     _hidePlayerEntryWhenNotInRoom =
         VideoTogetherPreferences.hidePlayerEntryWhenNotInRoom;
-    _syncThreshold = VideoTogetherPreferences.syncThreshold;
   }
 
   @override
@@ -60,14 +59,27 @@ class _VideoTogetherSettingsPageState extends State<VideoTogetherSettingsPage> {
     final body = ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
       children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('同步模式'),
+          subtitle: Text(
+            _mode == TogetherMode.videoTogether
+                ? 'VideoTogether（默认）'
+                : '同频（PiliSync）',
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _selectMode,
+        ),
         TextField(
           controller: _serverController,
           keyboardType: TextInputType.url,
           autocorrect: false,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: '服务器地址',
-            helperText: '默认复用 VideoTogether 官方公开服务器',
-            border: OutlineInputBorder(),
+            helperText: _mode == TogetherMode.videoTogether
+                ? 'VideoTogether 兼容服务器'
+                : '填写你部署的同频服务地址',
+            border: const OutlineInputBorder(),
           ),
         ),
         const SizedBox(height: 12),
@@ -77,7 +89,9 @@ class _VideoTogetherSettingsPageState extends State<VideoTogetherSettingsPage> {
               child: OutlinedButton.icon(
                 onPressed: _resetServer,
                 icon: const Icon(Icons.restore),
-                label: const Text('恢复默认'),
+                label: Text(
+                  _mode == TogetherMode.videoTogether ? '恢复默认' : '清空地址',
+                ),
               ),
             ),
             const SizedBox(width: 12),
@@ -99,6 +113,14 @@ class _VideoTogetherSettingsPageState extends State<VideoTogetherSettingsPage> {
             border: OutlineInputBorder(),
           ),
         ),
+        const Card(
+          child: Padding(
+            padding: EdgeInsets.all(12),
+            child: Text(
+              '加入房间后自动同步播放、暂停、进度与倍速。同频误差目标为0.5秒；小偏差由慢端分档追赶，超过6秒由快端返回。加载问题会提示所有成员。',
+            ),
+          ),
+        ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('未加入房间时隐藏'),
@@ -107,48 +129,15 @@ class _VideoTogetherSettingsPageState extends State<VideoTogetherSettingsPage> {
           onChanged: (value) =>
               setState(() => _hidePlayerEntryWhenNotInRoom = value),
         ),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('房间视频打开方式'),
-          subtitle: Text(
-            '${_navigationModeLabel(_navigationMode)}：'
-            '${_navigationModeDescription(_navigationMode)}',
+        if (_mode == TogetherMode.videoTogether)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('密码保护房间'),
+            subtitle: const Text('无密码房间仍可创建；关闭后加入者无需密码读取状态'),
+            value: _passwordProtected,
+            onChanged: (value) => setState(() => _passwordProtected = value),
           ),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: _selectNavigationMode,
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('同步播放倍速'),
-          subtitle: const Text('跟随当前控制端的播放倍速'),
-          value: _syncPlaybackRate,
-          onChanged: (value) => setState(() => _syncPlaybackRate = value),
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('等待成员缓冲'),
-          subtitle: const Text('服务端报告其他成员正在缓冲时，控制端暂时暂停'),
-          value: _waitForLoading,
-          onChanged: (value) => setState(() => _waitForLoading = value),
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('密码保护房间'),
-          subtitle: const Text('无密码房间仍可创建；关闭后加入者无需密码读取状态'),
-          value: _passwordProtected,
-          onChanged: (value) => setState(() => _passwordProtected = value),
-        ),
-        const SizedBox(height: 8),
-        Text('播放中进度校正阈值：${_syncThreshold.toStringAsFixed(1)} 秒'),
-        Slider(
-          value: _syncThreshold,
-          min: 0.1,
-          max: 5,
-          divisions: 49,
-          label: '${_syncThreshold.toStringAsFixed(1)} 秒',
-          onChanged: (value) => setState(() => _syncThreshold = value),
-        ),
-        const Text('服务器地址的修改只影响下一次创建或加入房间。房间密码不会写入设置或日志。'),
+        const Text('模式和服务器地址用于下次入房。同步行为统一执行；房间密码不写入设置或日志。'),
         const SizedBox(height: 24),
         FilledButton.icon(
           onPressed: _save,
@@ -160,18 +149,46 @@ class _VideoTogetherSettingsPageState extends State<VideoTogetherSettingsPage> {
 
     if (!widget.showAppBar) return body;
     return SimpleScaffold(
-      appBar: AppBar(title: const Text('VideoTogether 设置')),
+      appBar: AppBar(title: const Text('一起看设置')),
       body: body,
     );
   }
 
   void _resetServer() {
-    _serverController.text = VideoTogetherProtocol.defaultServer;
+    _serverController.text = _mode == TogetherMode.videoTogether
+        ? VideoTogetherProtocol.defaultServer
+        : '';
+  }
+
+  Future<void> _selectMode() async {
+    final result = await showDialog<TogetherMode>(
+      context: context,
+      builder: (context) => SelectDialog<TogetherMode>(
+        title: '同步模式',
+        value: _mode,
+        values: const [
+          (TogetherMode.videoTogether, 'VideoTogether（默认）'),
+          (TogetherMode.piliSync, '同频（PiliSync）'),
+        ],
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      _servers[_mode] = _serverController.text;
+      _mode = result;
+      _serverController.text = _servers[result]!;
+    });
   }
 
   Future<void> _testServer() async {
     try {
-      final uri = VideoTogetherProtocol.timestampUri(_serverController.text);
+      final base = VideoTogetherProtocol.serverUri(_serverController.text);
+      if (_mode == TogetherMode.piliSync) {
+        PiliSyncClient.socketUri(_serverController.text);
+      }
+      final uri = _mode == TogetherMode.videoTogether
+          ? VideoTogetherProtocol.timestampUri(_serverController.text)
+          : base.replace(path: '${base.path}/health');
       final dio = Dio(
         BaseOptions(
           connectTimeout: const Duration(seconds: 8),
@@ -180,10 +197,14 @@ class _VideoTogetherSettingsPageState extends State<VideoTogetherSettingsPage> {
       );
       try {
         final response = await dio.getUri<Map<String, dynamic>>(uri);
-        if (response.data?['timestamp'] is num) {
+        final data = response.data;
+        final compatible = _mode == TogetherMode.videoTogether
+            ? (data?['timestamp'] is num)
+            : (data?['service'] == 'pilisync' && data?['protocolVersion'] == 3);
+        if (compatible) {
           SmartDialog.showToast('服务器连接成功');
         } else {
-          throw const FormatException('服务器响应中缺少 timestamp');
+          throw const FormatException('服务器响应与所选同步模式不匹配');
         }
       } finally {
         dio.close();
@@ -197,20 +218,19 @@ class _VideoTogetherSettingsPageState extends State<VideoTogetherSettingsPage> {
     try {
       final server = VideoTogetherProtocol.serverUri(_serverController.text)
           .toString();
+      if (_mode == TogetherMode.piliSync) PiliSyncClient.socketUri(server);
+      _servers[_mode] = server;
       final nickname = _nicknameController.text.trim();
       await GStorage.setting.putAll({
-        VideoTogetherPreferences.serverKey: server,
+        VideoTogetherPreferences.modeKey: _mode.name,
+        VideoTogetherPreferences.serverKey:
+            _servers[TogetherMode.videoTogether],
+        VideoTogetherPreferences.piliSyncServerKey:
+            _servers[TogetherMode.piliSync],
         VideoTogetherPreferences.nicknameKey: nickname.isEmpty
             ? 'PiliPlus 用户'
             : nickname,
-        VideoTogetherPreferences.navigationModeKey: _navigationMode.name,
-        // Preserve a conservative value for older builds that only know this key.
-        VideoTogetherPreferences.autoOpenVideoKey:
-            _navigationMode == VideoTogetherNavigationMode.always,
-        VideoTogetherPreferences.syncPlaybackRateKey: _syncPlaybackRate,
-        VideoTogetherPreferences.waitForLoadingKey: _waitForLoading,
         VideoTogetherPreferences.passwordProtectedKey: _passwordProtected,
-        VideoTogetherPreferences.syncThresholdKey: _syncThreshold,
         VideoTogetherPreferences.hidePlayerEntryWhenNotInRoomKey:
             _hidePlayerEntryWhenNotInRoom,
       });
@@ -221,46 +241,4 @@ class _VideoTogetherSettingsPageState extends State<VideoTogetherSettingsPage> {
       SmartDialog.showToast(error.toString());
     }
   }
-
-  Future<void> _selectNavigationMode() async {
-    final result = await showDialog<VideoTogetherNavigationMode>(
-      context: context,
-      builder: (context) => SelectDialog<VideoTogetherNavigationMode>(
-        title: '房间视频打开方式',
-        value: _navigationMode,
-        values: _navigationModeOptions,
-        subtitleBuilder: (_, index) => Text(
-          _navigationModeDescription(_navigationModeOptions[index].$1),
-        ),
-      ),
-    );
-    if (result != null && mounted) {
-      setState(() => _navigationMode = result);
-    }
-  }
-
-  static const List<(VideoTogetherNavigationMode, String)>
-  _navigationModeOptions = [
-    (VideoTogetherNavigationMode.always, '始终自动进入'),
-    (VideoTogetherNavigationMode.videoPageOnly, '仅在视频页自动切换'),
-    (VideoTogetherNavigationMode.never, '从不自动进入'),
-    (VideoTogetherNavigationMode.countdown, '倒计时弹窗确认（默认）'),
-  ];
-
-  static String _navigationModeLabel(VideoTogetherNavigationMode mode) =>
-      switch (mode) {
-        VideoTogetherNavigationMode.always => '始终自动进入',
-        VideoTogetherNavigationMode.videoPageOnly => '仅在视频页自动切换',
-        VideoTogetherNavigationMode.never => '从不自动进入',
-        VideoTogetherNavigationMode.countdown => '倒计时弹窗确认',
-      };
-
-  static String _navigationModeDescription(
-    VideoTogetherNavigationMode mode,
-  ) => switch (mode) {
-    VideoTogetherNavigationMode.always => '房间切换视频后立即进入',
-    VideoTogetherNavigationMode.videoPageOnly => '只在当前已打开视频页时自动切换',
-    VideoTogetherNavigationMode.never => '仅从房间页手动打开',
-    VideoTogetherNavigationMode.countdown => '弹窗确认，5 秒后自动进入',
-  };
 }

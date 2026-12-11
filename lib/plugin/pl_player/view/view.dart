@@ -780,7 +780,10 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                     height: 35,
                     padding: const EdgeInsets.only(left: 30),
                     value: speed,
-                    onTap: () => plPlayerController.setPlaybackSpeed(speed),
+                    onTap: () => plPlayerController.setPlaybackSpeed(
+                      speed,
+                      userInitiated: true,
+                    ),
                     child: Text(
                       "${speed}X",
                       style: const TextStyle(color: Colors.white, fontSize: 13),
@@ -989,7 +992,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       feedBack();
       plPlayerController
         ..position.value = seekToPos.inSeconds
-        ..seekTo(seekToPos)
+        ..seekTo(seekToPos, isSeek: false, userInitiated: true)
         ..seekToPos = null;
     } else {
       plPlayerController.position.value =
@@ -1783,7 +1786,11 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                                     if (!plPlayerController
                                         .controlsLock
                                         .value) {
-                                      plPlayerController.seekTo(position);
+                                      plPlayerController.seekTo(
+                                        position,
+                                        isSeek: false,
+                                        userInitiated: true,
+                                      );
                                     }
                                   }
                                 : null,
@@ -2388,8 +2395,11 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                     Icons.gps_fixed_outlined,
                     color: Colors.white,
                   ),
-                  onTap: () =>
-                      plPlayerController.seekTo(Duration(seconds: seekOffset)),
+                  onTap: () => plPlayerController.seekTo(
+                    Duration(seconds: seekOffset),
+                    isSeek: false,
+                    userInitiated: true,
+                  ),
                 ),
             ],
             LiveDanmaku() => [

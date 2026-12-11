@@ -1,5 +1,7 @@
 import 'dart:math';
 
+import 'package:PiliPlus/services/video_together/session.dart';
+
 import 'package:PiliPlus/common/widgets/fractionally_sized_box.dart';
 import 'package:PiliPlus/common/widgets/image_viewer/gallery_viewer.dart';
 import 'package:PiliPlus/common/widgets/image_viewer/hero_dialog_route.dart';
@@ -535,7 +537,13 @@ abstract final class PageUtils {
     Dimension? dimension,
     int? rootRpId,
     int? secondRpId,
+    int part = 1,
   }) {
+    final videoId = bvid ?? (aid != null ? IdUtils.av2bv(aid) : '');
+    final syncUrl = epId != null
+        ? 'https://www.bilibili.com/bangumi/play/ep$epId'
+        : 'https://www.bilibili.com/video/$videoId${part > 1 ? '?p=$part' : ''}';
+    VideoTogetherSession.instance.requestMediaNavigation(syncUrl);
     final arguments = {
       'aid': aid ?? IdUtils.bv2av(bvid!),
       'bvid': bvid ?? IdUtils.av2bv(aid!),

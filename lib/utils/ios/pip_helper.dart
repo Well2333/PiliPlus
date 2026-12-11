@@ -46,9 +46,9 @@ abstract final class IOSPipHelper {
         }
       case 'setPlaying':
         if (call.arguments as bool) {
-          PlPlayerController.playIfExists();
+          PlPlayerController.playIfExists(userInitiated: true);
         } else {
-          PlPlayerController.pauseIfExists();
+          PlPlayerController.pauseIfExists(userInitiated: true);
         }
       case 'skip':
         if (PlPlayerController.instance case final ctr?) {
@@ -57,6 +57,8 @@ abstract final class IOSPipHelper {
               milliseconds:
                   ctr.positionInMilliseconds + (call.arguments as int),
             ),
+            isSeek: false,
+            userInitiated: true,
           );
         }
     }

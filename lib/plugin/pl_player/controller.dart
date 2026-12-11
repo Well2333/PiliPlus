@@ -1,4 +1,5 @@
-import 'dart:async' show Completer, StreamSubscription, TimeoutException, Timer;
+import 'dart:async'
+    show Completer, StreamController, StreamSubscription, Timer, unawaited;
 import 'dart:convert' show ascii, utf8;
 import 'dart:io' show Platform;
 import 'dart:math' show max, min;
@@ -26,6 +27,7 @@ import 'package:PiliPlus/plugin/pl_player/models/fullscreen_mode.dart';
 import 'package:PiliPlus/plugin/pl_player/models/heart_beat_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
+import 'package:PiliPlus/plugin/pl_player/models/playback_intent.dart';
 import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
@@ -74,6 +76,16 @@ typedef PlayCallback = Future<void>? Function();
 typedef PlayOwner = ({String tag, Type? type});
 
 class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
+  final _userIntents = StreamController<PlaybackIntent>.broadcast(sync: true);
+  Stream<PlaybackIntent> get userIntents => _userIntents.stream;
+  void _emitUserIntent(PlaybackIntent intent) {
+    if (!_userIntents.isClosed) _userIntents.add(intent);
+  }
+
+  Future<void> setSyncPlaybackRate(double rate) async {
+    await _videoPlayerController?.setRate(rate);
+  }
+
   Player? _videoPlayerController;
   VideoController? _videoController;
 
@@ -156,9 +168,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   late DataSource dataSource;
 
   Timer? _timer;
-  // ignore: cancel_subscriptions
-  StreamSubscription? _subForSeek;
-  Completer<void>? _pendingSeekCompleter;
   int _dataSourceGeneration = 0;
   Future<void> _dataSourceTail = Future<void>.value();
 
@@ -590,7 +599,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   static PlayOwner? get playOwner => _playOwner;
   static PlayCallback? _playCallBack;
 
-  static Future<void>? playIfExists() {
+  static Future<void>? playIfExists({bool userInitiated = false}) {
+    if (userInitiated) {
+      _instance?._emitUserIntent(const PlaybackIntent(PlaybackIntentKind.play));
+    }
     return _playCallBack?.call();
   }
 
@@ -602,15 +614,28 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   static Future<void>? pauseIfExists({
     bool notify = true,
     bool isInterrupt = false,
+    bool userInitiated = false,
   }) {
     if (_instance?.playerStatus.isPlaying ?? false) {
-      return _instance?.pause(notify: notify, isInterrupt: isInterrupt);
+      return _instance?.pause(
+        notify: notify,
+        isInterrupt: isInterrupt,
+        userInitiated: userInitiated,
+      );
     }
     return null;
   }
 
-  static Future<void>? seekToIfExists(Duration position) {
-    return _instance?.seekTo(position);
+  static Future<void>? seekToIfExists(
+    Duration position, {
+    bool isSeek = true,
+    bool userInitiated = false,
+  }) {
+    return _instance?.seekTo(
+      position,
+      isSeek: isSeek,
+      userInitiated: userInitiated,
+    );
   }
 
   static double? getVolumeIfExists() {
@@ -731,7 +756,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   void invalidatePendingDataSource() {
     _dataSourceGeneration += 1;
     _processing = false;
-    _cancelSubForSeek();
   }
 
   // offline
@@ -772,7 +796,6 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       await previous;
       if (generation != _dataSourceGeneration) return;
       _processing = true;
-      _cancelSubForSeek();
       this.isLive = isLive;
       _videoType = videoType ?? VideoType.ugc;
       this.width = width;
@@ -1237,113 +1260,53 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _subscriptions = null;
   }
 
-  void _cancelSubForSeek() {
-    final subscription = _subForSeek;
-    _subForSeek = null;
-    subscription?.cancel();
-    final completer = _pendingSeekCompleter;
-    _pendingSeekCompleter = null;
-    if (completer != null && !completer.isCompleted) {
-      completer.complete();
-    }
-  }
-
-  Future<void> seek(Duration position, {bool isSeek = false}) async {
-    if (isSeek) {
-      /// 拖动进度条调节时，不等待第一帧，防止抖动
-      await _videoPlayerController?.stream.buffer.first;
-    }
+  /// Seeks without waiting for a future buffer event; the sync layer separately
+  /// confirms the decoder position before reporting a control as applied.
+  Future<void> seekTo(
+    Duration position, {
+    bool isSeek = true,
+    bool userInitiated = false,
+  }) async {
+    final generation = _dataSourceGeneration;
+    final player = _videoPlayerController;
+    if (_playerCount == 0 || player == null) return;
+    bool current() =>
+        generation == _dataSourceGeneration &&
+        identical(player, _videoPlayerController) &&
+        _playerCount > 0;
+    if (position < Duration.zero) position = Duration.zero;
+    _heartDuration = position.inSeconds;
     danmakuController?.clear();
     try {
-      await _videoPlayerController?.seek(position);
+      await player.seek(position);
+      if (!current()) return;
       _updateIOSPip(position);
+      if (userInitiated) {
+        _emitUserIntent(
+          PlaybackIntent(
+            PlaybackIntentKind.seek,
+            position.inMilliseconds / 1000,
+          ),
+        );
+      }
     } catch (e) {
       if (kDebugMode) debugPrint('seek failed: $e');
     }
   }
 
-  /// 跳转至指定位置
-  Future<void> seekTo(Duration position, {bool isSeek = true}) async {
-    final generation = _dataSourceGeneration;
-    final player = _videoPlayerController;
-    if (_playerCount == 0 || player == null) {
-      return;
-    }
-    bool isCurrentPlayer() =>
-        generation == _dataSourceGeneration &&
-        identical(player, _videoPlayerController) &&
-        _playerCount > 0;
-
-    if (position < Duration.zero) {
-      position = Duration.zero;
-    }
-    _heartDuration = position.inSeconds;
-
-    Future<void> seekCurrentPlayer() async {
-      if (!isCurrentPlayer()) return;
-      if (isSeek) {
-        try {
-          await player.stream.buffer.first.timeout(
-            const Duration(seconds: 5),
-          );
-        } on TimeoutException {
-          if (!isCurrentPlayer()) return;
-        }
-      }
-      if (!isCurrentPlayer()) return;
-      danmakuController?.clear();
-      try {
-        await player.seek(position);
-        if (isCurrentPlayer()) _updateIOSPip(position);
-      } catch (e) {
-        if (kDebugMode) debugPrint('seek failed: $e');
-      }
-    }
-
-    if (duration.value != 0) {
-      await seekCurrentPlayer();
-      return;
-    }
-
-    _cancelSubForSeek();
-    final completer = Completer<void>();
-    var seeking = false;
-    _pendingSeekCompleter = completer;
-    _subForSeek = duration.listen((value) async {
-      if (value <= 0 ||
-          seeking ||
-          !isCurrentPlayer() ||
-          !identical(_pendingSeekCompleter, completer)) {
-        return;
-      }
-      seeking = true;
-      final subscription = _subForSeek;
-      _subForSeek = null;
-      await subscription?.cancel();
-      try {
-        await seekCurrentPlayer();
-      } finally {
-        if (identical(_pendingSeekCompleter, completer)) {
-          _pendingSeekCompleter = null;
-          if (!completer.isCompleted) completer.complete();
-        }
-      }
-    });
-    await completer.future.timeout(
-      const Duration(seconds: 8),
-      onTimeout: () {
-        if (identical(_pendingSeekCompleter, completer)) {
-          _cancelSubForSeek();
-        }
-      },
-    );
-  }
-
   /// 设置倍速
-  Future<void> setPlaybackSpeed(double speed) async {
+  Future<void> setPlaybackSpeed(
+    double speed, {
+    bool userInitiated = false,
+  }) async {
+    if (userInitiated) {
+      _emitUserIntent(PlaybackIntent(PlaybackIntentKind.rate, speed));
+    }
     lastPlaybackSpeed = playbackSpeed;
 
-    if (speed == _videoPlayerController?.state.rate) return;
+    if (speed == playbackSpeed && speed == _videoPlayerController?.state.rate) {
+      return;
+    }
 
     await _videoPlayerController?.setRate(speed);
     if (!isLive) _playbackSpeed.value = speed;
@@ -1361,8 +1324,18 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   /// 播放视频
-  Future<void> play({bool repeat = false, bool hideControls = true}) async {
+  Future<void> play({
+    bool repeat = false,
+    bool hideControls = true,
+    bool userInitiated = false,
+  }) async {
     if (_playerCount == 0) return;
+    if (userInitiated) {
+      if (repeat) {
+        _emitUserIntent(const PlaybackIntent(PlaybackIntentKind.seek, 0));
+      }
+      _emitUserIntent(const PlaybackIntent(PlaybackIntentKind.play));
+    }
     // 播放时自动隐藏控制条
     if (hideControls) controls = false;
     // repeat为true，将从头播放
@@ -1378,7 +1351,14 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   /// 暂停播放
-  Future<void> pause({bool notify = true, bool isInterrupt = false}) async {
+  Future<void> pause({
+    bool notify = true,
+    bool isInterrupt = false,
+    bool userInitiated = false,
+  }) async {
+    if (userInitiated && !isInterrupt) {
+      _emitUserIntent(const PlaybackIntent(PlaybackIntentKind.pause));
+    }
     await _videoPlayerController?.pause();
     playerStatus = .paused;
 
@@ -1501,12 +1481,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         HapticFeedback.lightImpact();
         await setPlaybackSpeed(
           enableAutoLongPressSpeed ? playbackSpeed * 2 : longPressSpeed,
+          userInitiated: true,
         );
       }
     } else {
       // if (kDebugMode) debugPrint('$playbackSpeed');
       longPressStatus.value = val;
-      await setPlaybackSpeed(lastPlaybackSpeed);
+      await setPlaybackSpeed(lastPlaybackSpeed, userInitiated: true);
     }
   }
 
@@ -1517,12 +1498,14 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   // 双击播放、暂停
   Future<void> onDoubleTapCenter() async {
     if (!isLive && isCompleted) {
+      _emitUserIntent(const PlaybackIntent(PlaybackIntentKind.seek, 0));
+      _emitUserIntent(const PlaybackIntent(PlaybackIntentKind.play));
       await videoPlayerController!.seek(Duration.zero);
       await videoPlayerController!.play();
     } else if (videoPlayerController!.state.playing) {
-      await pause();
+      await pause(userInitiated: true);
     } else {
-      await play(hideControls: false);
+      await play(hideControls: false, userInitiated: true);
     }
   }
 
@@ -1562,7 +1545,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   void onForwardBackward(Duration duration) {
     seekTo(
       duration.clamp(Duration.zero, videoPlayerController!.state.duration),
-    ).whenComplete(play);
+      isSeek: false,
+      userInitiated: true,
+    ).whenComplete(() => play(userInitiated: true));
   }
 
   void doubleTapFuc(DoubleTapType type) {
@@ -1799,6 +1784,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _dataSourceGeneration += 1;
     _processing = false;
     _playerCount = 0;
+    unawaited(_userIntents.close());
     if (removeSafeArea) {
       showSystemBar();
     }

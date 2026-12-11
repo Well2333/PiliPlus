@@ -849,6 +849,7 @@ class VideoDetailController extends GetxController
       plPlayerController,
       preparePlayback: preparePlayback,
       isCurrentMediaReady: () => _videoTogetherMediaReady,
+      shouldAutoPlay: () => _autoPlay.value,
     );
     _updateVideoTogetherPlaybackBinding();
   }
@@ -1290,6 +1291,7 @@ class VideoDetailController extends GetxController
   late bool continuePlayingPart = Pref.continuePlayingPart;
 
   Future<void> _queryPlayInfo() async {
+    final generation = _videoLoadGeneration;
     vttSubtitles.clear();
     vttSubtitlesIndex.value = 0;
     if (plPlayerController.showViewPoints) {
@@ -1301,6 +1303,7 @@ class VideoDetailController extends GetxController
       seasonId: seasonId,
       epId: epId,
     );
+    if (!_isVideoLoadCurrent(generation)) return;
     if (res case Success(:final response)) {
       // interactive video
       if (isUgc && graphVersion == null) {

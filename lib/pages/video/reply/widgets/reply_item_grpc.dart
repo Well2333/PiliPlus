@@ -1173,6 +1173,8 @@ class ReplyItemGrpc extends StatelessWidget {
                             Duration(
                               seconds: DurationUtils.parseDuration(matchStr),
                             ),
+                            isSeek: false,
+                            userInitiated: true,
                           );
                         } catch (e) {
                           SmartDialog.showToast('跳转失败: $e');

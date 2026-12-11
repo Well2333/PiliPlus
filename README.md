@@ -47,7 +47,7 @@
 
 - [x] 编辑动态
 - [x] DLNA 投屏
-- [x] [一起看](docs/guidelines/videotogether.md)（兼容 VideoTogether 服务器，支持双向控制及官方兼容模式）
+- [x] [一起看](docs/guidelines/videotogether.md)（默认 VideoTogether，可切换[同频 PiliSync](docs/guidelines/pilisync.md)自建服务）
 - [x] 离线缓存/播放
 - [x] 移动端支持点击弹幕悬停，点赞、复制、举报 by [@My-Responsitories](https://github.com/My-Responsitories)
 - [x] 播放音频
@@ -213,6 +213,10 @@
 - [ ] 等等
 
 <br/>
+
+## 开发
+
+环境要求、依赖初始化、补丁前提、启动、测试和构建入口见[开发指南](docs/development.md)。
 
 ## 下载
 

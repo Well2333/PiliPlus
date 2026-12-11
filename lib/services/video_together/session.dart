@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:PiliPlus/plugin/pl_player/models/playback_intent.dart';
+import 'package:PiliPlus/services/pilisync/client.dart';
+import 'package:PiliPlus/services/pilisync/playback.dart';
 import 'package:PiliPlus/services/video_together/client.dart';
 import 'package:PiliPlus/services/video_together/models.dart';
 import 'package:PiliPlus/services/video_together/navigation.dart';
@@ -7,6 +10,8 @@ import 'package:PiliPlus/services/video_together/playback.dart';
 import 'package:PiliPlus/services/video_together/preferences.dart';
 import 'package:PiliPlus/services/video_together/protocol.dart';
 import 'package:PiliPlus/services/video_together/recovery.dart';
+import 'package:PiliPlus/services/video_together/transport.dart';
+import 'package:PiliPlus/services/video_together/timeline.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/widgets.dart';
@@ -26,8 +31,102 @@ final class VideoTogetherSession with WidgetsBindingObserver {
   final isControlling = false.obs;
   final messages = <VideoTogetherTextMessage>[].obs;
   final preferenceRevision = 0.obs;
+  final syncNotice = RxnString();
+  final networkWarning = RxnString();
+  Timer? _noticeTimer, _warningTimer;
+  final _warningShown = <String, double>{};
+  final _reportCadence = TogetherReportCadence();
+  final _pendingPiliFields = <String, int>{};
+  bool _videoVisible = false;
+  bool? _lastReportedBuffering;
+  int _vtIntentRevision = 0, _vtPublishedRevision = 0;
+  double? _vtLoadingSince;
+  bool _vtWasLoading = false, _vtEverReady = false;
+  double _vtWarningAt = double.negativeInfinity;
+  final _vtStalls = <double>[];
 
-  VideoTogetherClient? _client;
+  void _checkLegacyHealth() {
+    final playback = _playback;
+    if (isPiliSync || !_videoVisible || playback == null) return;
+    final now = _monotonicNow;
+    final loading = !playback.isReady || playback.isBuffering;
+    if (loading && !_vtWasLoading) {
+      _vtLoadingSince = now;
+      if (_vtEverReady) _vtStalls.add(now);
+    }
+    _vtStalls.removeWhere((at) => now - at > 30);
+    _vtWasLoading = loading;
+    if (!loading) {
+      _vtLoadingSince = null;
+      _vtEverReady = true;
+    }
+    if (((_vtLoadingSince != null && now - _vtLoadingSince! >= 8) ||
+            _vtStalls.length >= 3) &&
+        now - _vtWarningAt >= 15) {
+      _vtWarningAt = now;
+      final text = '$_messageSender频繁或长时间加载，同步播放可能受到影响';
+      _warn(text);
+      _client?.sendTextMessage(sender: _messageSender, text: '【同步提醒】$text');
+    }
+  }
+
+  void _feedback(String text) {
+    if (!inRoom) return;
+    syncNotice.value = text;
+    _noticeTimer?.cancel();
+    _noticeTimer = Timer(
+      const Duration(seconds: 2),
+      () => syncNotice.value = null,
+    );
+  }
+
+  void _warn(String text) {
+    final now = _monotonicNow;
+    if (now - (_warningShown[text] ?? double.negativeInfinity) < 15) return;
+    _warningShown[text] = now;
+    if (_warningShown.length > 64) {
+      _warningShown.remove(_warningShown.keys.first);
+    }
+    networkWarning.value = text;
+    _warningTimer?.cancel();
+    _warningTimer = Timer(
+      const Duration(seconds: 8),
+      () => networkWarning.value = null,
+    );
+  }
+
+  void setVideoVisible(bool visible) {
+    _videoVisible = visible;
+    _reportCadence.heat(_monotonicNow);
+  }
+
+  void dismissCurrentVideo() {
+    _videoVisible = false;
+    final url = room.value?.url;
+    _cancelPendingNavigation();
+    if (url?.isNotEmpty == true) _deferredRemoteUrl = url;
+    _pendingLocalMediaChange = false;
+    _reportCadence.heat(_monotonicNow);
+    _remoteCommandEpoch++;
+  }
+
+  void requestMediaNavigation(String url) {
+    if (!_running || !_sessionReady) return;
+    if (_expectedRemoteUrl != null && _isSameMedia(url, _expectedRemoteUrl!)) {
+      return;
+    }
+    _cancelPendingNavigation();
+    beginLocalMediaChange();
+  }
+
+  TogetherTransport? _client;
+  TogetherMode _activeMode = TogetherMode.videoTogether;
+  StreamSubscription<PlaybackIntent>? _intentSubscription;
+  int _piliPendingControls = 0;
+  VideoTogetherMedia? _piliSeedAttempt;
+  final pendingOperations = 0.obs;
+  TogetherMode get mode => inRoom ? _activeMode : VideoTogetherPreferences.mode;
+  bool get isPiliSync => _activeMode == TogetherMode.piliSync;
   VideoTogetherPlayback? _playback;
   VideoTogetherMedia? _media;
   VideoTogetherMedia? _lastMedia;
@@ -63,7 +162,6 @@ final class VideoTogetherSession with WidgetsBindingObserver {
   bool _sessionReady = false;
   bool _pendingLocalMediaChange = false;
   bool _memberLoadingStateChanged = false;
-  bool _resumeAfterLoading = false;
   bool _hasHeldControl = false;
   bool _runtimeObserversStarted = false;
   bool _appInBackground = false;
@@ -78,6 +176,13 @@ final class VideoTogetherSession with WidgetsBindingObserver {
   final _recentRoomUpdateTimes = <double>[];
   int _remoteCommandEpoch = 0;
   final _remotePlaybackSynchronizer = VideoTogetherRemotePlaybackSynchronizer();
+  final _piliPlaybackSynchronizer = PiliSyncPlaybackSynchronizer();
+
+  void _resetPlaybackSynchronizers() {
+    _remotePlaybackSynchronizer.reset();
+    _piliPlaybackSynchronizer.reset();
+  }
+
   final _reconnectBackoff = VideoTogetherReconnectBackoff();
   final _reconnectQueue = VideoTogetherReconnectQueue();
   final _uptime = Stopwatch()..start();
@@ -88,6 +193,7 @@ final class VideoTogetherSession with WidgetsBindingObserver {
   bool get _syncRunning => _syncGeneration == _generation;
   bool get _applyingRemoteState => _applyingGeneration == _generation;
   bool get _prioritizesLocalMediaChange =>
+      !isPiliSync &&
       VideoTogetherSyncPolicy.shouldPrioritizeLocalMediaChange(
         pendingMediaChange: _pendingLocalMediaChange,
         hasHeldControl: _hasHeldControl,
@@ -109,7 +215,7 @@ final class VideoTogetherSession with WidgetsBindingObserver {
       !_lifecycleInactive &&
       _networkAvailable;
 
-  bool _ownsClient(int generation, VideoTogetherClient client) =>
+  bool _ownsClient(int generation, TogetherTransport client) =>
       _isCurrent(generation) && identical(_client, client);
 
   void suppressLocalChanges([
@@ -131,6 +237,14 @@ final class VideoTogetherSession with WidgetsBindingObserver {
 
   void refreshPreferences() {
     _cancelPendingNavigation();
+    if (_client case final PiliSyncClient client) {
+      _piliSeedAttempt = null;
+      _remoteCommandEpoch++;
+      _roomRevision++;
+      _pendingFollowerSync = null;
+      _resetPlaybackSynchronizers();
+      client.needsSeek = true;
+    }
     preferenceRevision.value += 1;
     if (_running) {
       _messageSender = _buildMessageSender();
@@ -153,8 +267,16 @@ final class VideoTogetherSession with WidgetsBindingObserver {
 
   void beginLocalMediaChange() {
     if (!_running || !_sessionReady) return;
+    if (_expectedRemoteUrl != null) return;
+    _reportCadence.heat(_monotonicNow);
     _pendingLocalMediaChange = true;
     _localMediaChangeRevision += 1;
+    if (isPiliSync) {
+      _remoteCommandEpoch += 1;
+      _roomRevision += 1;
+      _pendingFollowerSync = null;
+      return;
+    }
 
     if (!_prioritizesLocalMediaChange) {
       _pendingLocalMediaChange = false;
@@ -165,7 +287,7 @@ final class VideoTogetherSession with WidgetsBindingObserver {
     _roomRevision += 1;
     _pendingFollowerSync = null;
     _cancelPendingNavigation();
-    _remotePlaybackSynchronizer.reset();
+    _resetPlaybackSynchronizers();
     if (!isControlling.value) {
       _controlUserId = _newUserId();
       role.value = VideoTogetherRole.host;
@@ -181,25 +303,45 @@ final class VideoTogetherSession with WidgetsBindingObserver {
   }
 
   void bindPlayback(VideoTogetherPlayback playback, VideoTogetherMedia media) {
-    final previousMedia = _media ?? _lastMedia;
     final expectedRemote = _expectedRemoteUrl;
     final openedExpectedRemote =
         expectedRemote != null && _isSameMedia(media.url, expectedRemote);
-    final mediaChanged =
-        previousMedia != null && !_isSameMedia(previousMedia.url, media.url);
 
     _playback = playback;
     _media = media;
     _lastMedia = media;
-    _remotePlaybackSynchronizer.reset();
+    _videoVisible = true;
+    _watchUserIntents(playback);
+    _resetPlaybackSynchronizers();
     if (openedExpectedRemote) {
       _expectedRemoteUrl = null;
       _expectedRemoteAt = 0;
       _deferredRemoteUrl = null;
       _pendingLocalMediaChange = false;
       suppressLocalChanges();
-    } else if (_running && _sessionReady && mediaChanged) {
-      beginLocalMediaChange();
+    } else if (_running && _sessionReady) {
+      if (isPiliSync &&
+          (_pendingLocalMediaChange || room.value?.url.isEmpty == true)) {
+        // Binding can run while a video route is being built. Invalidate old
+        // playback immediately, then publish after that synchronous build ends.
+        _pendingLocalMediaChange = true;
+        _localMediaChangeRevision++;
+        _remoteCommandEpoch++;
+        _roomRevision++;
+        _pendingFollowerSync = null;
+        final generation = _generation;
+        unawaited(
+          Future<void>(() async {
+            if (!_isCurrent(generation) ||
+                !identical(playback, _playback) ||
+                !identical(media, _media)) {
+              return;
+            }
+            _cancelPendingNavigation();
+            await _publishPiliMedia();
+          }),
+        );
+      }
     }
     _capturePlaybackSnapshot();
     if (_running) unawaited(_tick(_generation));
@@ -207,10 +349,12 @@ final class VideoTogetherSession with WidgetsBindingObserver {
 
   void unbindPlayback(VideoTogetherPlayback playback) {
     if (identical(_playback, playback)) {
+      unawaited(_intentSubscription?.cancel());
+      _intentSubscription = null;
       _playback = null;
       _media = null;
       _lastPlaybackSnapshot = null;
-      _remotePlaybackSynchronizer.reset();
+      _resetPlaybackSynchronizers();
     }
   }
 
@@ -253,6 +397,7 @@ final class VideoTogetherSession with WidgetsBindingObserver {
     if (startAttempt != _startAttempt) return;
     _roomName = normalizedRoomName;
     _password = password;
+    _activeMode = VideoTogetherPreferences.mode;
     _server = VideoTogetherPreferences.server;
     _memberUserId = _newUserId();
     _messageSender = _buildMessageSender();
@@ -267,17 +412,32 @@ final class VideoTogetherSession with WidgetsBindingObserver {
     try {
       await _connectClient(generation);
       if (!_canRun(generation)) return;
-      if (targetRole == VideoTogetherRole.host) {
+      if (_client case final PiliSyncClient client) {
+        await client.enterRoom(
+          roomName: _roomName,
+          password: _password,
+          nickname: _messageSender,
+          create: targetRole == VideoTogetherRole.host,
+        );
+        role.value = VideoTogetherRole.member;
+        isControlling.value = false;
+        _watchUserIntents(_playback);
+        if (targetRole == VideoTogetherRole.host && _media != null) {
+          await _publishPiliMedia();
+        }
+      } else if (targetRole == VideoTogetherRole.host) {
         await _sendRoomUpdate(generation);
       } else {
         await _joinAsFollower(generation, forceMemberUpdate: true);
       }
       if (!_canRun(generation)) return;
       _sessionReady = true;
+      _watchUserIntents(_playback);
+      _reportCadence.heat(_monotonicNow);
       connectionState.value = VideoTogetherConnectionState.connected;
       _capturePlaybackSnapshot();
       _timer = Timer.periodic(
-        const Duration(milliseconds: 400),
+        const Duration(milliseconds: 100),
         (_) => _tick(generation),
       );
       _startRuntimeObservers();
@@ -306,6 +466,34 @@ final class VideoTogetherSession with WidgetsBindingObserver {
     _sessionReady = false;
     _cancelPendingNavigation();
     _generation += 1;
+    unawaited(_intentSubscription?.cancel());
+    _intentSubscription = null;
+    final oldPlayback = _playback;
+    if (isPiliSync &&
+        oldPlayback != null &&
+        oldPlayback is TogetherIntentPlayback) {
+      try {
+        await (oldPlayback as TogetherIntentPlayback).setEffectivePlaybackRate(
+          oldPlayback.playbackRate,
+        );
+      } catch (_) {}
+    }
+    _piliPendingControls = 0;
+    _pendingPiliFields.clear();
+    _reportCadence.reset();
+    _vtIntentRevision = _vtPublishedRevision = 0;
+    _vtLoadingSince = null;
+    _vtWasLoading = _vtEverReady = false;
+    _vtWarningAt = double.negativeInfinity;
+    _vtStalls.clear();
+    _lastReportedBuffering = null;
+    _noticeTimer?.cancel();
+    _warningTimer?.cancel();
+    syncNotice.value = null;
+    networkWarning.value = null;
+    _warningShown.clear();
+    _piliSeedAttempt = null;
+    pendingOperations.value = 0;
     _roomRevision += 1;
     _timer?.cancel();
     _timer = null;
@@ -347,7 +535,6 @@ final class VideoTogetherSession with WidgetsBindingObserver {
     _pendingLocalMediaChange = false;
     _localMediaChangeRevision = 0;
     _memberLoadingStateChanged = false;
-    _resumeAfterLoading = false;
     _hasHeldControl = false;
     _appInBackground = false;
     _appSuspended = false;
@@ -355,7 +542,7 @@ final class VideoTogetherSession with WidgetsBindingObserver {
     _networkAvailable = true;
     _networkSignature = null;
     _lastPlaybackSnapshot = null;
-    _remotePlaybackSynchronizer.reset();
+    _resetPlaybackSynchronizers();
     if (clearError) errorMessage.value = null;
     _reconnectBackoff.reset();
   }
@@ -379,31 +566,57 @@ final class VideoTogetherSession with WidgetsBindingObserver {
     await _navigateTo(url, force: true);
   }
 
-  Future<VideoTogetherClient> _connectClient(int generation) async {
-    late final VideoTogetherClient client;
-    client = VideoTogetherClient(
-      server: _server,
-      onRoom: (method, value) {
-        if (_ownsClient(generation, client)) {
-          _onRoom(method, value);
-        }
-      },
-      onError: (message) {
-        if (_ownsClient(generation, client)) {
-          errorMessage.value = message;
-        }
-      },
-      onTextMessage: (sender, text) {
-        if (_ownsClient(generation, client)) {
-          _onTextMessage(sender, text);
-        }
-      },
-      onDisconnected: () {
-        if (_ownsClient(generation, client)) {
-          _onDisconnected(generation);
-        }
-      },
-    );
+  Future<TogetherTransport> _connectClient(int generation) async {
+    late final TogetherTransport client;
+    void onRoom(String method, VideoTogetherRoom value) {
+      if (_ownsClient(generation, client)) _onRoom(method, value);
+    }
+
+    void onError(String message) {
+      if (_ownsClient(generation, client)) errorMessage.value = message;
+    }
+
+    void onTextMessage(String sender, String text) {
+      if (_ownsClient(generation, client)) _onTextMessage(sender, text);
+    }
+
+    void onDisconnected() {
+      if (_ownsClient(generation, client)) _onDisconnected(generation);
+    }
+
+    if (isPiliSync) {
+      client = PiliSyncClient(
+        server: _server,
+        onRoom: onRoom,
+        onError: onError,
+        onTextMessage: onTextMessage,
+        onDisconnected: onDisconnected,
+      );
+    } else {
+      client = VideoTogetherClient(
+        server: _server,
+        onRoom: (method, value) {
+          if (_ownsClient(generation, client)) {
+            _onRoom(method, value);
+          }
+        },
+        onError: (message) {
+          if (_ownsClient(generation, client)) {
+            errorMessage.value = message;
+          }
+        },
+        onTextMessage: (sender, text) {
+          if (_ownsClient(generation, client)) {
+            _onTextMessage(sender, text);
+          }
+        },
+        onDisconnected: () {
+          if (_ownsClient(generation, client)) {
+            _onDisconnected(generation);
+          }
+        },
+      );
+    }
     await client.connect();
     if (!_canRun(generation)) {
       await client.disconnect();
@@ -414,6 +627,29 @@ final class VideoTogetherSession with WidgetsBindingObserver {
   }
 
   void _onRoom(String method, VideoTogetherRoom value) {
+    if (isPiliSync) {
+      final previous = room.value;
+      if (previous != null &&
+          previous.url != value.url &&
+          !_isSameMedia(previous.url, value.url)) {
+        _cancelPendingNavigation();
+      }
+      if (previous?.controlRevision != value.controlRevision ||
+          previous?.mediaEpoch != value.mediaEpoch) {
+        _roomRevision += 1;
+        _reportCadence.heat(_monotonicNow);
+      }
+      room.value = value;
+      for (final warning in value.warnings) {
+        _warn(warning);
+      }
+      isControlling.value = false;
+      errorMessage.value = null;
+      if (_sessionReady && !_reconnectRunning && !_pendingLocalMediaChange) {
+        _queueFollowerSync(value, _roomRevision);
+      }
+      return;
+    }
     final previousRoom = room.value;
     final roomMediaChanged =
         previousRoom != null &&
@@ -438,11 +674,10 @@ final class VideoTogetherSession with WidgetsBindingObserver {
         unawaited(_tick(_generation));
       } else {
         if (isControlling.value) {
-          _remotePlaybackSynchronizer.reset();
+          _resetPlaybackSynchronizers();
         }
         role.value = VideoTogetherRole.member;
         isControlling.value = false;
-        _resumeAfterLoading = false;
       }
     } else if (method == VideoTogetherProtocol.memberUpdate &&
         isControlling.value &&
@@ -462,6 +697,9 @@ final class VideoTogetherSession with WidgetsBindingObserver {
 
   void _onTextMessage(String sender, String text) {
     if (text.isEmpty) return;
+    if (text.startsWith('【同步提醒】')) {
+      _warn(text.substring('【同步提醒】'.length));
+    }
     messages.add(
       VideoTogetherTextMessage(
         sender: sender.trim().isEmpty ? '匿名用户' : sender.trim(),
@@ -471,6 +709,262 @@ final class VideoTogetherSession with WidgetsBindingObserver {
       ),
     );
     if (messages.length > 100) messages.removeRange(0, messages.length - 100);
+  }
+
+  void _watchUserIntents(VideoTogetherPlayback? playback) {
+    unawaited(_intentSubscription?.cancel());
+    _intentSubscription = null;
+    if (playback is! TogetherIntentPlayback) return;
+    _intentSubscription = (playback as TogetherIntentPlayback).userIntents
+        .listen((intent) {
+          if (!_running || !_sessionReady || !identical(playback, _playback)) {
+            return;
+          }
+          _reportCadence.heat(_monotonicNow);
+          if (!isPiliSync) {
+            _ignoreLocalChangesUntil = 0;
+            _vtIntentRevision++;
+            unawaited(
+              Future<void>.delayed(
+                const Duration(milliseconds: 100),
+                () => _tick(_generation),
+              ),
+            );
+            return;
+          }
+          final operation = switch (intent.kind) {
+            PlaybackIntentKind.play => 'play',
+            PlaybackIntentKind.pause => 'pause',
+            PlaybackIntentKind.seek => 'seek',
+            PlaybackIntentKind.rate => 'setRate',
+          };
+          final arguments = <String, dynamic>{
+            'positionMs':
+                ((intent.kind == PlaybackIntentKind.seek
+                            ? intent.value ?? 0
+                            : playback!.positionSeconds) *
+                        1000)
+                    .round(),
+            'observedServerMs': (_client?.serverNow ?? 0) * 1000,
+            if (intent.kind == PlaybackIntentKind.seek)
+              'positionMs': ((intent.value ?? 0) * 1000).round(),
+            if (intent.kind == PlaybackIntentKind.rate) 'rate': intent.value,
+          };
+          unawaited(_dispatchPiliControl(operation, arguments));
+        });
+  }
+
+  Future<void> _dispatchPiliControl(
+    String operation,
+    Map<String, dynamic> arguments, {
+    bool Function()? isCurrent,
+  }) async {
+    final client = _client, generation = _generation;
+    if (client is! PiliSyncClient || !_canRun(generation)) {
+      return;
+    }
+    _remoteCommandEpoch++;
+    _roomRevision++;
+    _pendingFollowerSync = null;
+    _piliPendingControls++;
+    final fields = <String>{
+      'position',
+      if (operation == 'play' || operation == 'pause') 'transport',
+      if (operation == 'setRate') 'rate',
+    };
+    for (final field in fields) {
+      _pendingPiliFields[field] = (_pendingPiliFields[field] ?? 0) + 1;
+    }
+    pendingOperations.value = _piliPendingControls;
+    final preferencesAtIssue = preferenceRevision.value;
+    try {
+      await client.publish(
+        operation,
+        arguments,
+        isCurrent: () =>
+            _ownsClient(generation, client) &&
+            preferenceRevision.value == preferencesAtIssue &&
+            (isCurrent?.call() ?? true),
+      );
+      if (_ownsClient(generation, client)) errorMessage.value = null;
+    } catch (error) {
+      if (_ownsClient(generation, client)) {
+        errorMessage.value = _friendlyError(error);
+        _warn('同步操作未完成：${_friendlyError(error)}');
+      }
+    } finally {
+      if (_ownsClient(generation, client)) {
+        _piliPendingControls--;
+        for (final field in fields) {
+          final remaining = (_pendingPiliFields[field] ?? 1) - 1;
+          if (remaining <= 0) {
+            _pendingPiliFields.remove(field);
+          } else {
+            _pendingPiliFields[field] = remaining;
+          }
+        }
+        pendingOperations.value = _piliPendingControls;
+        if (_piliPendingControls == 0 && !_pendingLocalMediaChange) {
+          if (room.value case final currentRoom?) {
+            _queueFollowerSync(currentRoom, _roomRevision);
+          }
+        }
+      }
+    }
+  }
+
+  Future<void> _publishPiliMedia() async {
+    final media = _media, playback = _playback, client = _client;
+    if (media == null || client is! PiliSyncClient || !client.isConnected) {
+      return;
+    }
+    final revision = _localMediaChangeRevision, generation = _generation;
+    if (!client.hasMedia) _piliSeedAttempt = media;
+    _pendingLocalMediaChange = true;
+    try {
+      final duration = playback?.durationSeconds ?? 0;
+      await _dispatchPiliControl(
+        'setMedia',
+        {
+          'media': {
+            'url': media.url,
+            'title': media.title,
+            'durationMs': duration.isFinite
+                ? (duration * 1000).round().clamp(0, 604800000)
+                : 0,
+          },
+          'positionMs': playback?.isReady == true
+              ? (playback!.positionSeconds * 1000).round()
+              : 0,
+          'playing': playback?.isReady == true
+              ? playback!.isPlaying
+              : playback is TogetherIntentPlayback
+              ? (playback as TogetherIntentPlayback).wantsAutoPlay
+              : client.desiredPlaying,
+          'rate': playback?.playbackRate ?? 1,
+        },
+        isCurrent: () =>
+            _isCurrent(generation) &&
+            revision == _localMediaChangeRevision &&
+            identical(media, _media),
+      );
+    } finally {
+      if (_isCurrent(generation) && revision == _localMediaChangeRevision) {
+        _pendingLocalMediaChange = false;
+        if (room.value case final currentRoom?) {
+          _queueFollowerSync(currentRoom, _roomRevision);
+        }
+      }
+    }
+  }
+
+  Future<void> _tickPiliSync(int generation) async {
+    final client = _client;
+    if (client is! PiliSyncClient) return;
+    if (!client.isConnected ||
+        VideoTogetherConnectionWatchdog.isStaleElapsed(client.messageSilence)) {
+      await _reconnect(
+        generation: generation,
+        force: client.isConnected,
+        restartPlayback: true,
+      );
+      return;
+    }
+    _reportTimeline(client);
+    if (_pendingLocalMediaChange) return;
+    if (!client.hasMedia &&
+        _media != null &&
+        !identical(_piliSeedAttempt, _media)) {
+      await _publishPiliMedia();
+      return;
+    }
+    if (room.value case final currentRoom?) {
+      await _syncFollower(currentRoom, generation, revision: _roomRevision);
+    }
+  }
+
+  void _reportTimeline(PiliSyncClient client) {
+    final playback = _playback;
+    final active =
+        _videoVisible &&
+        playback != null &&
+        _isSameMedia(_media?.url, room.value?.url ?? '') &&
+        (_deferredRemoteUrl == null ||
+            !_isSameMedia(_deferredRemoteUrl, room.value?.url ?? ''));
+    final buffering = active && (playback.isBuffering || !playback.isReady);
+    if (_lastReportedBuffering != buffering) {
+      _reportCadence.heat(_monotonicNow);
+      _lastReportedBuffering = buffering;
+    }
+    if (!_reportCadence.due(_monotonicNow)) return;
+    client.reportTimeline(
+      position: playback?.positionSeconds ?? 0,
+      rate: playback is TogetherIntentPlayback
+          ? (playback as TogetherIntentPlayback).effectivePlaybackRate
+          : playback?.playbackRate ?? 1,
+      playing: playback?.isPlaying == true,
+      ready:
+          playback?.isReady == true &&
+          client.appliedRevision >= client.revision,
+      buffering: buffering,
+      active: active,
+    );
+    _reportCadence.sent(_monotonicNow);
+  }
+
+  Future<void> _reconnectPiliSync(
+    int generation, {
+    required bool restartPlayback,
+  }) async {
+    final client = _client;
+    if (client is! PiliSyncClient) return;
+    _reconnectGeneration = generation;
+    _roomRevision++;
+    _remoteCommandEpoch++;
+    connectionState.value = VideoTogetherConnectionState.reconnecting;
+    try {
+      await client.reconnectRoom();
+      if (!_ownsClient(generation, client)) return;
+      if (!_networkAvailable) {
+        await client.suspend();
+        return;
+      }
+      _lastMemberUpdateAt = 0;
+      _resetPlaybackSynchronizers();
+      _reconnectBackoff.reset();
+      connectionState.value = VideoTogetherConnectionState.connected;
+      errorMessage.value = null;
+      if (room.value case final currentRoom?) {
+        await _syncFollower(
+          currentRoom,
+          generation,
+          revision: _roomRevision,
+          forceMemberUpdate: true,
+          restartPlayback: restartPlayback,
+        );
+      }
+    } catch (error) {
+      if (_ownsClient(generation, client)) {
+        errorMessage.value = _friendlyError(error);
+        connectionState.value = VideoTogetherConnectionState.error;
+        _reconnectBackoff.registerFailure(_monotonicNow);
+      }
+    } finally {
+      if (!_ownsClient(generation, client)) await client.disconnect();
+      if (_reconnectGeneration == generation) {
+        _reconnectGeneration = null;
+        final pending = _reconnectQueue.take();
+        if (pending != null && _canRun(generation)) {
+          unawaited(
+            _reconnect(
+              generation: generation,
+              force: pending.force,
+              restartPlayback: pending.restartPlayback,
+            ),
+          );
+        }
+      }
+    }
   }
 
   void _startRuntimeObservers() {
@@ -506,7 +1000,16 @@ final class VideoTogetherSession with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!_running) return;
     final generation = _generation;
-    if (state == AppLifecycleState.resumed) {
+    // A desktop window can stay visible and keep playing without input focus.
+    final visibleDesktop =
+        PlatformUtils.isDesktop && state == AppLifecycleState.inactive;
+    if (visibleDesktop &&
+        !_appInBackground &&
+        !_appSuspended &&
+        !_lifecycleInactive) {
+      return;
+    }
+    if (state == AppLifecycleState.resumed || visibleDesktop) {
       final shouldRecover = _appSuspended || _lifecycleInactive;
       _appInBackground = false;
       _appSuspended = false;
@@ -568,8 +1071,15 @@ final class VideoTogetherSession with WidgetsBindingObserver {
     if (!isAvailable) {
       connectionState.value = VideoTogetherConnectionState.disconnected;
       final client = _client;
-      _client = null;
-      if (client != null) unawaited(client.disconnect());
+      if (client is PiliSyncClient) {
+        _remoteCommandEpoch++;
+        _roomRevision++;
+        _pendingFollowerSync = null;
+        unawaited(client.suspend());
+      } else {
+        _client = null;
+        if (client != null) unawaited(client.disconnect());
+      }
       return;
     }
 
@@ -587,6 +1097,7 @@ final class VideoTogetherSession with WidgetsBindingObserver {
   void _onDisconnected(int generation) {
     if (!_isCurrent(generation) || !_sessionReady) return;
     connectionState.value = VideoTogetherConnectionState.disconnected;
+    _warn('同步连接已中断，正在重连；同步播放可能受到影响');
     unawaited(_tick(generation));
   }
 
@@ -614,6 +1125,13 @@ final class VideoTogetherSession with WidgetsBindingObserver {
         return;
       }
     }
+    final reportingClient = _client;
+    if (_canRun(generation)) _checkLegacyHealth();
+    if (_canRun(generation) &&
+        reportingClient is PiliSyncClient &&
+        reportingClient.isConnected) {
+      _reportTimeline(reportingClient);
+    }
     if (!_canRun(generation) ||
         _tickRunning ||
         _reconnectRunning ||
@@ -622,6 +1140,10 @@ final class VideoTogetherSession with WidgetsBindingObserver {
     }
     _tickGeneration = generation;
     try {
+      if (isPiliSync) {
+        await _tickPiliSync(generation);
+        return;
+      }
       final client = _client;
       final now = _monotonicNow;
       final connectionStale =
@@ -639,6 +1161,7 @@ final class VideoTogetherSession with WidgetsBindingObserver {
         return;
       }
 
+      if (!_videoVisible) return;
       final playback = _playback;
       final snapshot = playback?.isReady == true
           ? VideoTogetherPlaybackSnapshot.capture(playback!, now)
@@ -651,7 +1174,9 @@ final class VideoTogetherSession with WidgetsBindingObserver {
             snapshot,
           );
       final wantsToTakeControl =
-          _pendingLocalMediaChange || hasLocalPlaybackChange;
+          _pendingLocalMediaChange ||
+          hasLocalPlaybackChange ||
+          _vtIntentRevision != _vtPublishedRevision;
       final canTakeControl = VideoTogetherSyncPolicy.canTakeControl(
         hasHeldControl: _hasHeldControl,
         bidirectionalSync: VideoTogetherPreferences.bidirectionalSync,
@@ -664,6 +1189,7 @@ final class VideoTogetherSession with WidgetsBindingObserver {
 
       if (shouldTakeControl && _media != null) {
         final localMediaChangeRevision = _localMediaChangeRevision;
+        final intentRevision = _vtIntentRevision;
         if (!isControlling.value) {
           _controlUserId = _newUserId();
           role.value = VideoTogetherRole.host;
@@ -671,6 +1197,7 @@ final class VideoTogetherSession with WidgetsBindingObserver {
           _hasHeldControl = true;
         }
         await _sendRoomUpdate(generation);
+        _vtPublishedRevision = intentRevision;
         if (_localMediaChangeRevision == localMediaChangeRevision) {
           _pendingLocalMediaChange = false;
         }
@@ -724,6 +1251,10 @@ final class VideoTogetherSession with WidgetsBindingObserver {
     }
     if (!_canRun(generation) ||
         !_reconnectBackoff.canAttempt(_monotonicNow, force: force)) {
+      return;
+    }
+    if (isPiliSync) {
+      await _reconnectPiliSync(generation, restartPlayback: restartPlayback);
       return;
     }
 
@@ -912,28 +1443,6 @@ final class VideoTogetherSession with WidgetsBindingObserver {
     final playback = _playback;
     final currentRoom = room.value;
 
-    final shouldWaitForLoading =
-        VideoTogetherPreferences.waitForLoading &&
-        currentRoom?.waitForLoading == true;
-    if (shouldWaitForLoading &&
-        playback?.isReady == true &&
-        playback!.isPlaying) {
-      _resumeAfterLoading = true;
-      suppressLocalChanges();
-      await playback.pause();
-      suppressLocalChanges();
-    } else if (_resumeAfterLoading &&
-        !shouldWaitForLoading &&
-        playback?.isReady == true) {
-      _resumeAfterLoading = false;
-      suppressLocalChanges();
-      await playback!.play();
-      suppressLocalChanges();
-    }
-    if (!_ownsClient(generation, client)) {
-      throw const _VideoTogetherSessionCancelled();
-    }
-
     final isReady = playback?.isReady == true;
     final publishedMedia = _media ?? _lastMedia;
     final updateTime = client.serverNow;
@@ -948,12 +1457,7 @@ final class VideoTogetherSession with WidgetsBindingObserver {
     }
     try {
       final advertisedPaused = isReady
-          ? VideoTogetherSyncPolicy.advertisedPaused(
-              isReady: true,
-              isPlaying: playback!.isPlaying,
-              isBuffering: playback.isBuffering,
-              pausedForMemberLoading: _resumeAfterLoading,
-            )
+          ? !playback!.isPlaying
           : currentRoom?.paused ?? true;
       final future = client.updateRoom(
         tempUser: _controlUserId,
@@ -1073,7 +1577,9 @@ final class VideoTogetherSession with WidgetsBindingObserver {
 
     final playback = _playback;
     var canSync = false;
-    if (playback != null && _isSameMedia(_media?.url, request.room.url)) {
+    if (_videoVisible &&
+        playback != null &&
+        _isSameMedia(_media?.url, request.room.url)) {
       canSync = await _applyRemoteState(
         playback,
         request.room,
@@ -1085,7 +1591,8 @@ final class VideoTogetherSession with WidgetsBindingObserver {
     }
 
     final now = _monotonicNow;
-    if (request.forceMemberUpdate || now - _lastMemberUpdateAt >= 1.8) {
+    if (client is! PiliSyncClient &&
+        (request.forceMemberUpdate || now - _lastMemberUpdateAt >= 1)) {
       if (!_ownsClient(request.generation, client)) return;
       client.updateMember(
         roomName: _roomName,
@@ -1102,6 +1609,7 @@ final class VideoTogetherSession with WidgetsBindingObserver {
       _canRun(request.generation) &&
       request.revision == _roomRevision &&
       !isControlling.value &&
+      (!isPiliSync || !_pendingLocalMediaChange) &&
       !_prioritizesLocalMediaChange;
 
   void _queueFollowerSync(VideoTogetherRoom currentRoom, int revision) {
@@ -1155,13 +1663,42 @@ final class VideoTogetherSession with WidgetsBindingObserver {
       final client = _client;
       if (client == null || !_ownsClient(generation, client)) return false;
       _applyingGeneration = generation;
+      if (client is PiliSyncClient) {
+        final applied = await _piliPlaybackSynchronizer.apply(
+          playback: playback,
+          room: currentRoom,
+          getServerNow: () => client.serverNow,
+          forceSeek: client.needsSeek,
+          blockedFields: _pendingPiliFields.keys.toSet(),
+          onFeedback: _feedback,
+          onAlignment: _reportCadence.observe,
+          restartPlayback: restartPlayback,
+          isCurrent: () =>
+              _isRemoteCommandCurrent(generation, revision, commandEpoch),
+          onRemoteCommand: () {
+            if (_isRemoteCommandCurrent(generation, revision, commandEpoch)) {
+              suppressLocalChanges();
+            }
+          },
+        );
+        if (applied &&
+            _pendingPiliFields.isEmpty &&
+            _isRemoteCommandCurrent(generation, revision, commandEpoch)) {
+          client
+            ..needsSeek = false
+            ..appliedRevision = currentRoom.controlRevision;
+        }
+        return applied &&
+            _isRemoteCommandCurrent(generation, revision, commandEpoch);
+      }
       final applied = await _remotePlaybackSynchronizer.apply(
         playback: playback,
         room: currentRoom,
         getServerNow: () => client.serverNow,
-        syncPlaybackRate: VideoTogetherPreferences.syncPlaybackRate,
-        waitForLoading: VideoTogetherPreferences.waitForLoading,
-        playingThreshold: VideoTogetherPreferences.syncThreshold,
+        onFeedback: _feedback,
+        syncPlaybackRate: true,
+        waitForLoading: false,
+        playingThreshold: 0.5,
         restartPlayback: restartPlayback,
         isCurrent: () =>
             _isRemoteCommandCurrent(generation, revision, commandEpoch),
@@ -1178,7 +1715,7 @@ final class VideoTogetherSession with WidgetsBindingObserver {
         _applyingGeneration = null;
       }
       if (commandEpoch != _remoteCommandEpoch) {
-        _remotePlaybackSynchronizer.reset();
+        _resetPlaybackSynchronizers();
       }
       if (!completed.isCompleted) completed.complete();
     }

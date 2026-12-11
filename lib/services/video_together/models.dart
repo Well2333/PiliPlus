@@ -1,3 +1,5 @@
+import 'package:PiliPlus/services/video_together/timeline.dart';
+
 enum VideoTogetherRole { none, host, member }
 
 enum VideoTogetherConnectionState {
@@ -26,6 +28,11 @@ final class VideoTogetherRoom {
     this.uuid = '',
     this.m3u8Url = '',
     this.timestamp,
+    this.timelines = const [],
+    this.controlRevision = 0,
+    this.mediaEpoch = 0,
+    this.ownMemberId = '',
+    this.warnings = const [],
   });
 
   factory VideoTogetherRoom.fromJson(Map<String, dynamic> json) {
@@ -67,6 +74,10 @@ final class VideoTogetherRoom {
   final String uuid;
   final String m3u8Url;
   final double? timestamp;
+  final List<TogetherTimelineSample> timelines;
+  final int controlRevision, mediaEpoch;
+  final String ownMemberId;
+  final List<String> warnings;
 
   double targetPosition(double serverNow) {
     if (paused) return currentTime;

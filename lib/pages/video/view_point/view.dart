@@ -145,7 +145,11 @@ class _ViewPointsPageState extends State<ViewPointsPage>
         onTap: segment.from != null
             ? () {
                 Get.back();
-                plPlayerController?.seekTo(Duration(seconds: segment.from!));
+                plPlayerController?.seekTo(
+                  Duration(seconds: segment.from!),
+                  isSeek: false,
+                  userInitiated: true,
+                );
               }
             : null,
         child: Padding(
