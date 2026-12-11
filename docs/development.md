@@ -44,7 +44,9 @@ flutter pub get
 
 本机开发须先审查对应平台分支，并在项目专用、可重建的 SDK 与依赖缓存中适配补丁流程。不要把该脚本直接作为共享 SDK 的一键初始化命令。下方启动、测试和构建示例均以依赖解析和所需补丁已完成为前提。
 
-## 启动与本地构建
+## 本地调试与云端发行
+
+后续所有更新的发行编译、签名与打包统一在 GitHub Actions 中完成。本地仅保留调试、分析和必要的针对性测试，不安装或维护本地发行打包工具链，不执行本地 Release 构建。
 
 ```powershell
 flutter devices
@@ -67,26 +69,18 @@ Android 发行构建使用 `flutter build apk --release --split-per-abi`，保�
 | 平台 | 构建与分发入口 |
 | --- | --- |
 | Android | [build.yml](../.github/workflows/build.yml) |
-| Windows x64 | [win_x64.yml](../.github/workflows/win_x64.yml)，Flutter Release 构建后复用 `package-local.ps1` 与 Inno Setup，附带 Visual C++ 运行库 |
+| Windows x64 | [win_x64.yml](../.github/workflows/win_x64.yml)，CI 内使用 `package-ci.ps1` 与 Inno Setup，附带 Visual C++ 运行库 |
 | Linux x64 | [linux_x64.yml](../.github/workflows/linux_x64.yml) |
 | iOS | [ios.yml](../.github/workflows/ios.yml) |
 | macOS | [mac.yml](../.github/workflows/mac.yml) |
 
-GitHub Actions 可手动运行 `Build for Windows x64` 并选择目标分支；不填写发布标签时只生成安装器与便携包的 Actions artifacts。
+GitHub Actions 手动运行 `Build`，选择目标分支，开启 `build_android`、`build_win_x64`，关闭其他平台，`tag` 留空。编译成功后从该运行的 artifacts 下载 Android 三种 ABI、Windows x64 安装器和便携包及校验文件。只构建 Windows 时可运行 `Build for Windows x64`。标签留空时不会发布 GitHub Release。
 
-Windows 本地打包可直接使用 Inno Setup 6 编译器，无需激活全局 Fastforge。先完成补丁、测试及 `flutter build windows --release --no-pub`，再执行：
+本分支发行文件统一使用 `PiliPlusTogether_` 前缀，版本注入 `together` 与源码提交标识，避免与常规 PiliPlus 包混淆。Android CI 带 `--android-project-arg together=1`，应用 ID 为 `com.example.piliplus.together`，显示名 `PiliPlus Together`；与旧普通包独立安装，旧包资料不会自动迁移。Android 签名从仓库现有四项 Secrets 读取，配置不完整直接失败，不退回临时 Debug 签名。
 
-```powershell
-./windows/packaging/exe/package-local.ps1 -CompilerPath '你的 Inno Setup 目录/ISCC.exe'
-```
+Windows CI 生成 `PiliPlusTogether_windows_<数字版本>_x64_setup.exe` 和 `_portable.zip`。安装器使用独立 AppId、`PiliPlus Together` 安装目录和快捷方式。运行库从 runner 的 Visual Studio 可再分发目录附带，缺少必要 DLL 时拒绝打包；遵循 [Microsoft 可再分发文件清单](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution)与 [Flutter Windows 分发说明](https://docs.flutter.dev/platform-integration/windows/building)。安装为当前用户范围，无 Windows 代码签名证书时安装器未签名；启用 `bilibili:` 协议时会成为该协议的当前处理程序。
 
-默认产物位于 `build/delivery/`，包括 x64 安装 EXE 与完整运行目录的便携 ZIP；可用 `-Version`、`-PackageLabel` 和 `-OutputDirectory` 指定交付标识及目录。脚本复用现有配置/模板，不修改 `pubspec.yaml` 或上传产物。安装器使用 Windows 应用关闭协调，不强制终止所有同名进程。发行元数据可通过 `--dart-define-from-file` 指定，与平台数字版本分开；本地未提交构建应明确标记。
-
-安装器为当前用户安装，快捷方式、开机启动及 `bilibili:` 协议注册保持相同用户范围，不要求管理员权限。目标为原生 Windows x64；本地构建没有代码签名证书时，安装包为未签名版本。
-
-本地打包脚本从 Visual Studio 的 `VC/Redist/MSVC/<版本>/x64/Microsoft.VC*.CRT` 目录附带可再分发运行库，供应用目录内加载；也可用 `-RuntimeDirectory` 指定匹配目录，缺少必要 DLL 时拒绝打包。遵循 [Microsoft 的可再分发文件清单](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution)与 [Flutter Windows 分发说明](https://docs.flutter.dev/platform-integration/windows/building)。不要从任意 DLL 下载站取代运行库，也不分发编译器或 DebugCRT。
-
-桌面端冒烟测试可在启动进程时设置 `PILIPLUS_DATA_DIR` 为工作树外的绝对目录，隔离账号/设置、WebView、缓存和日志；未设置时沿用标准数据位置。不要指向已有真实资料目录。通过便携包运行即可验证启动，不必覆盖本机已有安装或注册协议。
+桌面端调试可在启动进程时设置 `PILIPLUS_DATA_DIR` 为工作树外的绝对目录，隔离账号/设置、WebView、缓存和日志；未设置时沿用标准数据位置。不要指向已有真实资料目录。正式包的独立安装目录不代表 Windows 用户资料也自动隔离。
 
 [`lib/scripts/build.ps1`](../lib/scripts/build.ps1) 会改写 `pubspec.yaml`、生成发布参数文件并写入 `GITHUB_ENV`；普通本地调试无需执行它。CI 还包含 artifact 上传和 Release 步骤，执行本地构建命令与触发分发工作流应分别处理。
 

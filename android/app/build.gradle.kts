@@ -55,7 +55,7 @@ android {
     }
 
     buildFeatures {
-        if (project.hasProperty("dev")) {
+        if (project.hasProperty("dev") || project.hasProperty("together")) {
             resValues = true
         }
     }
@@ -65,6 +65,10 @@ android {
             signingConfig = config ?: signingConfigs["debug"]
         }
         release {
+            if (project.hasProperty("together")) {
+                applicationIdSuffix = ".together"
+                resValue("string", "app_name", "PiliPlus Together")
+            }
             if (project.hasProperty("dev")) {
                 applicationIdSuffix = ".dev"
                 resValue(

@@ -52,7 +52,8 @@ jobs:
         if: ${{ (github.event_name == 'pull_request' && github.repository == 'bggRGjQaUbCoE/PiliPlus') || github.event.inputs.build_android == 'true' }}
         name: Release Android
         runs-on: ubuntu-latest
-        permissions: write-all
+        permissions:
+            contents: write
 
         steps:
             - name: 代码迁出
@@ -84,14 +85,27 @@ jobs:
 
             - name: Write key
               if: github.event_name == 'workflow_dispatch'
+              env:
+                  SIGN_KEYSTORE_BASE64: ${{ secrets.SIGN_KEYSTORE_BASE64 }}
+                  KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+                  KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+                  KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
               run: |
-                  if [ ! -z "${{ secrets.SIGN_KEYSTORE_BASE64 }}" ]; then
-                    echo "${{ secrets.SIGN_KEYSTORE_BASE64 }}" | base64 --decode > android/app/key.jks
-                    echo storeFile='key.jks' >> android/key.properties
-                    echo storePassword='${{ secrets.KEYSTORE_PASSWORD }}' >> android/key.properties
-                    echo keyAlias='${{ secrets.KEY_ALIAS }}' >> android/key.properties
-                    echo keyPassword='${{ secrets.KEY_PASSWORD }}' >> android/key.properties
-                  fi
+                  set -euo pipefail
+                  for variable in SIGN_KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+                    test -n "${!variable}" || { echo "Missing CI signing secret: $variable"; exit 1; }
+                  done
+                  umask 077
+                  printf '%s' "$SIGN_KEYSTORE_BASE64" | base64 --decode > android/app/key.jks
+                  python3 - <<'PY'
+                  import os
+                  from pathlib import Path
+                  def escape(value):
+                      return value.replace('\\', '\\\\').replace('\n', '\\n').replace('\r', '\\r').replace(' ', '\\ ')
+                  fields = {'storeFile': 'key.jks', 'storePassword': os.environ['KEYSTORE_PASSWORD'],
+                            'keyAlias': os.environ['KEY_ALIAS'], 'keyPassword': os.environ['KEY_PASSWORD']}
+                  Path('android/key.properties').write_text(''.join(f'{key}={escape(value)}\n' for key, value in fields.items()))
+                  PY
 
             - name: Set and Extract version
               if: ${{ github.event_name == 'workflow_dispatch' }}
@@ -101,20 +115,40 @@ jobs:
             - name: Flutter Build Release Apk
               if: ${{ github.event_name == 'workflow_dispatch' }}
               # Refresh release plugin registrants to exclude dev-only native plugins.
-              run: flutter build apk --release --split-per-abi --dart-define-from-file=pili_release.json
+              run: flutter build apk --release --split-per-abi --android-project-arg together=1 --dart-define-from-file=pili_release.json
 
             - name: Flutter Build Dev Apk
               if: ${{ github.event_name == 'pull_request' }}
               run: |
-                  flutter build apk --release --split-per-abi --android-project-arg dev=1 --no-pub
+                  flutter build apk --release --split-per-abi --android-project-arg dev=1
 
             - name: Rename
               run: |
                   for file in build/app/outputs/flutter-apk/app-*-release.apk; do
                     abi=$(echo "$file" | sed -E 's|.*app-(.*)-release\.apk|\1|')
-                    mv "$file" "PiliPlus_android_${{ env.version }}_${abi}.apk"
+                    mv "$file" "PiliPlusTogether_android_${{ env.version }}_${abi}.apk"
                   done
               shell: bash
+
+            - name: Verify Android release packages
+              if: github.event_name == 'workflow_dispatch'
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  tools="$ANDROID_HOME/build-tools/36.0.0"
+                  for abi in arm64-v8a armeabi-v7a x86_64; do
+                    file="PiliPlusTogether_android_${version}_${abi}.apk"
+                    "$tools/apksigner" verify --verbose "$file"
+                    "$tools/aapt" dump badging "$file" > "${file}.metadata.txt"
+                    grep -F "package: name='com.example.piliplus.together'" "${file}.metadata.txt"
+                    grep -F "native-code: '$abi'" "${file}.metadata.txt"
+                  done
+                  sha256sum PiliPlusTogether_android_*.apk > SHA256SUMS-Android
+
+            - name: Remove signing files
+              if: always()
+              shell: bash
+              run: rm -f android/key.properties android/app/key.jks
 
             - name: Release
               if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' }}
@@ -122,28 +156,37 @@ jobs:
               with:
                   tag_name: ${{ github.event.inputs.tag }}
                   name: ${{ github.event.inputs.tag }}
-                  files: PiliPlus_android_*.apk
+                  files: PiliPlusTogether_android_*.apk
 
             - name: 上传
               uses: actions/upload-artifact@v7
               with:
-                  archive: false
-                  name: Android_arm64-v8a
-                  path: PiliPlus_android_*_arm64-v8a.apk
+                  name: PiliPlusTogether-Android-arm64-v8a
+                  path: PiliPlusTogether_android_*_arm64-v8a.apk
+                  if-no-files-found: error
 
             - name: 上传
               uses: actions/upload-artifact@v7
               with:
-                  archive: false
-                  name: Android_armeabi-v7a
-                  path: PiliPlus_android_*_armeabi-v7a.apk
+                  name: PiliPlusTogether-Android-armeabi-v7a
+                  path: PiliPlusTogether_android_*_armeabi-v7a.apk
+                  if-no-files-found: error
 
             - name: 上传
               uses: actions/upload-artifact@v7
               with:
-                  archive: false
-                  name: Android_x86_64
-                  path: PiliPlus_android_*_x86_64.apk
+                  name: PiliPlusTogether-Android-x86_64
+                  path: PiliPlusTogether_android_*_x86_64.apk
+                  if-no-files-found: error
+
+            - name: Upload Android verification
+              uses: actions/upload-artifact@v7
+              with:
+                  name: PiliPlusTogether-Android-verification
+                  path: |
+                      SHA256SUMS-Android
+                      PiliPlusTogether_android_*.metadata.txt
+                  if-no-files-found: error
 
     ios:
         if: ${{ (github.event_name == 'pull_request' && github.repository == 'bggRGjQaUbCoE/PiliPlus') || github.event.inputs.build_ios == 'true' }}
