@@ -14,6 +14,7 @@ jobs:
   build-windows-app:
     name: Release Windows x64
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -26,14 +27,8 @@ jobs:
           channel: stable
           flutter-version-file: pubspec.yaml
 
-      - name: Add fastforge and Inno Setup
-        run: |
-          dart pub global activate fastforge
-          choco install innosetup
-
-      - name: Add Chinese language file for Inno Setup
-        run: |
-          Copy-Item "windows/packaging/exe/ChineseSimplified.isl" "C:\Program Files (x86)\Inno Setup 6\Languages\ChineseSimplified.isl"
+      - name: Add Inno Setup
+        run: choco install innosetup --yes --no-progress
         shell: pwsh
 
       - name: Set and Extract version
@@ -46,19 +41,33 @@ jobs:
 
       - name: Build Windows
         run: |
-          fastforge package --platform windows --targets exe --flutter-build-args="dart-define-from-file=pili_release.json,no-pub" --skip-clean
+          flutter build windows --release --no-pub --dart-define-from-file=pili_release.json
+        shell: pwsh
+
+      - name: Package Windows with Visual C++ runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $compiler = Get-ChildItem -LiteralPath ${env:ProgramFiles(x86)} -Directory -Filter 'Inno Setup*' |
+            Sort-Object Name -Descending |
+            ForEach-Object { Join-Path $_.FullName 'ISCC.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+            Select-Object -First 1
+          if (!$compiler) { throw 'Inno Setup compiler not found.' }
+          $definition = Select-String -LiteralPath pubspec.yaml -Pattern '^version:\s*(\d+\.\d+\.\d+)'
+          $numericVersion = $definition.Matches[0].Groups[1].Value
+          ./windows/packaging/exe/package-local.ps1 -CompilerPath $compiler -Version $numericVersion -PackageLabel 'community' -OutputDirectory "$env:GITHUB_WORKSPACE/dist/windows"
 
       - name: Prepare Upload
-        run: |
-          mkdir -p Release/PiliPlus-Win
-          mkdir -p PiliPlus-Win-Setup
-          mv build/windows/x64/runner/Release/* Release/PiliPlus-Win/
-          mv dist/**/*.exe PiliPlus-Win-Setup/PiliPlus_windows_${{env.version}}_x64_setup.exe
-
-      - name: Compress
-        run: |
-          Compress-Archive -Path "Release/PiliPlus-Win" -DestinationPath "PiliPlus_windows_${{env.version}}_x64_portable.zip"
         shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path PiliPlus-Win-Setup | Out-Null
+          $installer = Get-ChildItem -LiteralPath dist/windows -File -Filter '*_setup.exe' | Select-Object -First 1
+          $portable = Get-ChildItem -LiteralPath dist/windows -File -Filter '*_portable.zip' | Select-Object -First 1
+          if (!$installer -or !$portable) { throw 'Windows packages are missing.' }
+          Copy-Item -LiteralPath $installer.FullName -Destination "PiliPlus-Win-Setup/PiliPlus_windows_${env:version}_x64_setup.exe"
+          Copy-Item -LiteralPath $portable.FullName -Destination "PiliPlus_windows_${env:version}_x64_portable.zip"
 
       - name: Release
         if: ${{ github.event.inputs.tag != '' }}
@@ -73,13 +82,13 @@ jobs:
       - name: Upload windows file release
         uses: actions/upload-artifact@v7
         with:
-          archive: false
           name: Windows-file-x64-release
           path: PiliPlus_windows_*.zip
+          if-no-files-found: error
 
       - name: Upload windows setup release
         uses: actions/upload-artifact@v7
         with:
-          archive: false
           name: Windows-setup-x64-release
           path: PiliPlus-Win-Setup/PiliPlus_windows_*.exe
+          if-no-files-found: error

@@ -65,10 +65,12 @@ flutter build apk --debug --no-pub
 | 平台 | 构建与分发入口 |
 | --- | --- |
 | Android | [build.yml](../.github/workflows/build.yml) |
-| Windows x64 | [win_x64.yml](../.github/workflows/win_x64.yml)，发布打包还使用 Fastforge 与 Inno Setup |
+| Windows x64 | [win_x64.yml](../.github/workflows/win_x64.yml)，Flutter Release 构建后复用 `package-local.ps1` 与 Inno Setup，附带 Visual C++ 运行库 |
 | Linux x64 | [linux_x64.yml](../.github/workflows/linux_x64.yml) |
 | iOS | [ios.yml](../.github/workflows/ios.yml) |
 | macOS | [mac.yml](../.github/workflows/mac.yml) |
+
+GitHub Actions 可手动运行 `Build for Windows x64` 并选择目标分支；不填写发布标签时只生成安装器与便携包的 Actions artifacts。
 
 Windows 本地打包可直接使用 Inno Setup 6 编译器，无需激活全局 Fastforge。先完成补丁、测试及 `flutter build windows --release --no-pub`，再执行：
 
