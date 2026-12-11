@@ -62,6 +62,8 @@ flutter build apk --debug --no-pub
 
 只执行目标平台对应的命令；Windows 与 Android 的工具链相互独立。安装包、签名、版本注入和发布参数使用既有工作流：
 
+Android 发行构建使用 `flutter build apk --release --split-per-abi`，保留正常的依赖检查和发行模式插件注册生成，不加 `--no-pub`。包含 `integration_test` 等开发依赖时，旧的注册器可能引用发行版未包含的原生测试插件，导致 Java 编译失败。继续沿用 `pubspec.lock`，不要用升级依赖或删除测试依赖规避该问题。
+
 | 平台 | 构建与分发入口 |
 | --- | --- |
 | Android | [build.yml](../.github/workflows/build.yml) |

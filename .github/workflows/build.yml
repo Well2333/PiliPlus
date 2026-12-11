@@ -100,7 +100,8 @@ jobs:
 
             - name: Flutter Build Release Apk
               if: ${{ github.event_name == 'workflow_dispatch' }}
-              run: flutter build apk --release --split-per-abi --dart-define-from-file=pili_release.json --no-pub
+              # Refresh release plugin registrants to exclude dev-only native plugins.
+              run: flutter build apk --release --split-per-abi --dart-define-from-file=pili_release.json
 
             - name: Flutter Build Dev Apk
               if: ${{ github.event_name == 'pull_request' }}
