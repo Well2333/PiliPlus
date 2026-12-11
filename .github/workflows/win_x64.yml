@@ -65,7 +65,6 @@ jobs:
           $installer = Get-ChildItem -LiteralPath dist/windows -File -Filter '*_setup.exe' | Select-Object -First 1
           $portable = Get-ChildItem -LiteralPath dist/windows -File -Filter '*_portable.zip' | Select-Object -First 1
           if (!$installer -or !$portable) { throw 'Windows packages are missing.' }
-          if ($installer.Name -notlike 'PiliPlusTogether_*' -or $portable.Name -notlike 'PiliPlusTogether_*') { throw 'Unexpected package identity.' }
           foreach ($required in @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'flutter_windows.dll', 'libmpv-2.dll', 'LICENSE.txt', 'data/app.so')) {
             if (!(Test-Path -LiteralPath "build/windows/x64/runner/Release/$required")) { throw "Missing release file: $required" }
           }
@@ -79,25 +78,27 @@ jobs:
           tag_name: ${{ inputs.tag }}
           name: ${{ inputs.tag }}
           files: |
-            dist/windows/PiliPlusTogether_*
+            dist/windows/PiliPlus_windows_*
 
       - name: Upload windows file release
         uses: actions/upload-artifact@v7
         with:
-          name: PiliPlusTogether-Windows-portable-x64
-          path: dist/windows/PiliPlusTogether_*_portable.zip
+          archive: false
+          name: Windows-file-x64-release
+          path: dist/windows/PiliPlus_windows_*_portable.zip
           if-no-files-found: error
 
       - name: Upload windows setup release
         uses: actions/upload-artifact@v7
         with:
-          name: PiliPlusTogether-Windows-setup-x64
-          path: dist/windows/PiliPlusTogether_*_setup.exe
+          archive: false
+          name: Windows-setup-x64-release
+          path: dist/windows/PiliPlus_windows_*_setup.exe
           if-no-files-found: error
 
       - name: Upload Windows verification
         uses: actions/upload-artifact@v7
         with:
-          name: PiliPlusTogether-Windows-verification
+          name: Windows-verification
           path: dist/windows/SHA256SUMS-Windows
           if-no-files-found: error

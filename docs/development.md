@@ -76,11 +76,11 @@ Android 发行构建使用 `flutter build apk --release --split-per-abi`，保�
 
 GitHub Actions 手动运行 `Build`，选择目标分支，开启 `build_android`、`build_win_x64`，关闭其他平台，`tag` 留空。编译成功后从该运行的 artifacts 下载 Android 三种 ABI、Windows x64 安装器和便携包及校验文件。只构建 Windows 时可运行 `Build for Windows x64`。标签留空时不会发布 GitHub Release。
 
-本分支发行文件统一使用 `PiliPlusTogether_` 前缀，版本注入 `together` 与源码提交标识，避免与常规 PiliPlus 包混淆。Android CI 带 `--android-project-arg together=1`，应用 ID 为 `com.example.piliplus.together`，显示名 `PiliPlus Together`；与旧普通包独立安装，旧包资料不会自动迁移。Android 签名从仓库现有四项 Secrets 读取，配置不完整直接失败，不退回临时 Debug 签名。
+沿用既有 fork 构建约定：空标签 CI 传 `--android-project-arg ci=1`，应用 ID 为 `com.example.piliplus.dev.ci`，显示名 `PiliPlus dev CI`；带标签的 fork 发行传 `dev=1`，应用 ID 为 `com.example.piliplus.dev`；上游正式仓库使用常规包名。Android 文件名保留 `PiliPlus_android_<版本与提交>_<ABI>.apk`，应用包名与文件名分别校验。Android 签名从仓库现有四项 Secrets 读取，配置不完整直接失败，不退回临时 Debug 签名。
 
-Windows CI 生成 `PiliPlusTogether_windows_<数字版本>_x64_setup.exe` 和 `_portable.zip`。安装器使用独立 AppId、`PiliPlus Together` 安装目录和快捷方式。运行库从 runner 的 Visual Studio 可再分发目录附带，缺少必要 DLL 时拒绝打包；遵循 [Microsoft 可再分发文件清单](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution)与 [Flutter Windows 分发说明](https://docs.flutter.dev/platform-integration/windows/building)。安装为当前用户范围，无 Windows 代码签名证书时安装器未签名；启用 `bilibili:` 协议时会成为该协议的当前处理程序。
+Windows CI 生成 `PiliPlus_windows_<数字版本>_x64_setup.exe` 和 `_portable.zip`，沿用现有安装标识。运行库从 runner 的 Visual Studio 可再分发目录附带，缺少必要 DLL 时拒绝打包；遵循 [Microsoft 可再分发文件清单](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution)与 [Flutter Windows 分发说明](https://docs.flutter.dev/platform-integration/windows/building)。安装为当前用户范围，无 Windows 代码签名证书时安装器未签名；启用 `bilibili:` 协议时会成为该协议的当前处理程序。
 
-桌面端调试可在启动进程时设置 `PILIPLUS_DATA_DIR` 为工作树外的绝对目录，隔离账号/设置、WebView、缓存和日志；未设置时沿用标准数据位置。不要指向已有真实资料目录。正式包的独立安装目录不代表 Windows 用户资料也自动隔离。
+桌面端调试可在启动进程时设置 `PILIPLUS_DATA_DIR` 为工作树外的绝对目录，隔离账号/设置、WebView、缓存和日志；未设置时沿用标准数据位置。不要指向已有真实资料目录。
 
 [`lib/scripts/build.ps1`](../lib/scripts/build.ps1) 会改写 `pubspec.yaml`、生成发布参数文件并写入 `GITHUB_ENV`；普通本地调试无需执行它。CI 还包含 artifact 上传和 Release 步骤，执行本地构建命令与触发分发工作流应分别处理。
 

@@ -115,18 +115,33 @@ jobs:
             - name: Flutter Build Release Apk
               if: ${{ github.event_name == 'workflow_dispatch' }}
               # Refresh release plugin registrants to exclude dev-only native plugins.
-              run: flutter build apk --release --split-per-abi --android-project-arg together=1 --dart-define-from-file=pili_release.json
+              env:
+                  RELEASE_TAG: ${{ github.event.inputs.tag }}
+              run: |
+                  android_project_args=()
+                  expected_package=com.example.piliplus
+                  if [[ "$GITHUB_REPOSITORY" != "bggRGjQaUbCoE/PiliPlus" ]]; then
+                    if [[ -n "$RELEASE_TAG" ]]; then
+                      android_project_args+=(--android-project-arg dev=1)
+                      expected_package+=.dev
+                    else
+                      android_project_args+=(--android-project-arg ci=1)
+                      expected_package+=.dev.ci
+                    fi
+                  fi
+                  printf 'android_package=%s\n' "$expected_package" >> "$GITHUB_ENV"
+                  flutter build apk --release --split-per-abi --dart-define-from-file=pili_release.json "${android_project_args[@]}"
 
             - name: Flutter Build Dev Apk
               if: ${{ github.event_name == 'pull_request' }}
               run: |
-                  flutter build apk --release --split-per-abi --android-project-arg dev=1
+                  flutter build apk --release --split-per-abi --android-project-arg ci=1
 
             - name: Rename
               run: |
                   for file in build/app/outputs/flutter-apk/app-*-release.apk; do
                     abi=$(echo "$file" | sed -E 's|.*app-(.*)-release\.apk|\1|')
-                    mv "$file" "PiliPlusTogether_android_${{ env.version }}_${abi}.apk"
+                    mv "$file" "PiliPlus_android_${{ env.version }}_${abi}.apk"
                   done
               shell: bash
 
@@ -137,13 +152,13 @@ jobs:
                   set -euo pipefail
                   tools="$ANDROID_HOME/build-tools/36.0.0"
                   for abi in arm64-v8a armeabi-v7a x86_64; do
-                    file="PiliPlusTogether_android_${version}_${abi}.apk"
+                    file="PiliPlus_android_${version}_${abi}.apk"
                     "$tools/apksigner" verify --verbose "$file"
                     "$tools/aapt" dump badging "$file" > "${file}.metadata.txt"
-                    grep -F "package: name='com.example.piliplus.together'" "${file}.metadata.txt"
+                    grep -F "package: name='${android_package}'" "${file}.metadata.txt"
                     grep -F "native-code: '$abi'" "${file}.metadata.txt"
                   done
-                  sha256sum PiliPlusTogether_android_*.apk > SHA256SUMS-Android
+                  sha256sum PiliPlus_android_*.apk > SHA256SUMS-Android
 
             - name: Remove signing files
               if: always()
@@ -156,36 +171,39 @@ jobs:
               with:
                   tag_name: ${{ github.event.inputs.tag }}
                   name: ${{ github.event.inputs.tag }}
-                  files: PiliPlusTogether_android_*.apk
+                  files: PiliPlus_android_*.apk
 
             - name: 上传
               uses: actions/upload-artifact@v7
               with:
-                  name: PiliPlusTogether-Android-arm64-v8a
-                  path: PiliPlusTogether_android_*_arm64-v8a.apk
+                  archive: false
+                  name: Android_arm64-v8a
+                  path: PiliPlus_android_*_arm64-v8a.apk
                   if-no-files-found: error
 
             - name: 上传
               uses: actions/upload-artifact@v7
               with:
-                  name: PiliPlusTogether-Android-armeabi-v7a
-                  path: PiliPlusTogether_android_*_armeabi-v7a.apk
+                  archive: false
+                  name: Android_armeabi-v7a
+                  path: PiliPlus_android_*_armeabi-v7a.apk
                   if-no-files-found: error
 
             - name: 上传
               uses: actions/upload-artifact@v7
               with:
-                  name: PiliPlusTogether-Android-x86_64
-                  path: PiliPlusTogether_android_*_x86_64.apk
+                  archive: false
+                  name: Android_x86_64
+                  path: PiliPlus_android_*_x86_64.apk
                   if-no-files-found: error
 
             - name: Upload Android verification
               uses: actions/upload-artifact@v7
               with:
-                  name: PiliPlusTogether-Android-verification
+                  name: Android-verification
                   path: |
                       SHA256SUMS-Android
-                      PiliPlusTogether_android_*.metadata.txt
+                      PiliPlus_android_*.metadata.txt
                   if-no-files-found: error
 
     ios:

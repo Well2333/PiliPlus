@@ -42,14 +42,14 @@ $config = @{}
 foreach ($line in (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'make_config.yaml'))) {
     if ($line -match '^([a-z_]+):\s+([^#]+)$') { $config[$matches[1]] = $matches[2].Trim() }
 }
-$filename = "PiliPlusTogether_windows_${Version}_x64_setup"
+$filename = "PiliPlus_windows_${Version}_x64_setup"
 $values = @{
-    APP_ID = '6bcb29ec-2b3e-4c30-88d7-50d6c573b132'
+    APP_ID = $config.app_id
     APP_VERSION = $Version
-    DISPLAY_NAME = 'PiliPlus Together'
-    PUBLISHER_NAME = 'Well2333'
-    PUBLISHER_URL = 'https://github.com/Well2333/PiliPlus'
-    INSTALL_DIR_NAME = '{autopf}\PiliPlus Together'
+    DISPLAY_NAME = $config.display_name
+    PUBLISHER_NAME = $config.publisher
+    PUBLISHER_URL = $config.publisher_url
+    INSTALL_DIR_NAME = '{autopf}\PiliPlus'
     OUTPUT_BASE_FILENAME = $filename
     SETUP_ICON_FILE = Join-Path $projectRoot $config.setup_icon_file
     PRIVILEGES_REQUIRED = $config.privileges_required
@@ -63,11 +63,11 @@ $language = Join-Path $PSScriptRoot 'ChineseSimplified.isl'
 $script = $script.Replace('compiler:Languages\ChineseSimplified.isl', $language)
 $generatedDirectory = Join-Path $projectRoot 'build/installer'
 New-Item -ItemType Directory -Force -Path $generatedDirectory | Out-Null
-$generated = Join-Path $generatedDirectory 'piliplus-together-ci.iss'
+$generated = Join-Path $generatedDirectory 'piliplus-ci.iss'
 Set-Content -LiteralPath $generated -Value $script -Encoding utf8
 Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE') -Destination (Join-Path $source 'LICENSE.txt')
 & $CompilerPath "/O$output" $generated
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
-$portable = Join-Path $output "PiliPlusTogether_windows_${Version}_x64_portable.zip"
+$portable = Join-Path $output "PiliPlus_windows_${Version}_x64_portable.zip"
 Compress-Archive -LiteralPath $source -DestinationPath $portable -Force
 Get-FileHash -LiteralPath (Join-Path $output "$filename.exe"), $portable -Algorithm SHA256

@@ -13,7 +13,9 @@ try {
         if ($line -match '^\s*version:\s*([\d\.]+)') {
             $versionName = $matches[1]
             $numericVersion = "$versionName.$versionCode"
-            $versionName += '-together-' + $commitHash.Substring(0, 9)
+            if ($Arg -eq 'android') {
+                $versionName += '-' + $commitHash.Substring(0, 9)
+            }
             "version: $versionName+$versionCode"
         }
         else {
